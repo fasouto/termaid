@@ -199,6 +199,41 @@ def test_a_batch_that_runs_late_does_not_undo_the_batches_after_it(tmp_path, mon
     assert "".join(shown) == "Intro\n```mermaid\nB\nend\n"
 
 
+def test_a_late_batch_does_not_overwrite_newer_saved_state(tmp_path, monkeypatch):
+    from termaid import claude_hook
+
+    monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
+    monkeypatch.setattr("termaid.claude_hook._WAIT_SECONDS", 0.05)
+
+    real_scan = claude_hook.StreamRenderer.scan
+    batch0_scanning = threading.Event()
+    batch1_done = threading.Event()
+
+    def delayed_scan(self, text, *, final=False):
+        res = real_scan(self, text, final=final)
+        if "graph LR" in text:
+            batch0_scanning.set()
+            batch1_done.wait(timeout=2)
+        return res
+
+    monkeypatch.setattr(claude_hook.StreamRenderer, "scan", delayed_scan)
+
+    out0 = []
+    t0 = threading.Thread(
+        target=lambda: out0.append(_run("```mermaid\ngraph LR\n", message_id="race", index=0, final=False))
+    )
+    t0.start()
+    batch0_scanning.wait(timeout=2)
+    out1 = _run("A --> B\n```\n", message_id="race", index=1, final=False)
+    batch1_done.set()
+    t0.join()
+
+    state_path = claude_hook._state_path(claude_hook._state_dir(), "race")
+    saved = json.loads(open(state_path, encoding="utf-8").read())
+    assert saved["next_index"] == 2
+    assert "```" in (out0[0] + out1)
+
+
 def test_hook_single_call_mode_draws_whole_message(tmp_path, monkeypatch):
     monkeypatch.setattr("tempfile.gettempdir", lambda: str(tmp_path))
     out = _run("a\n" + FLOW + "b", message_id="m", index=0, final=True)

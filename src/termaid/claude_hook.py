@@ -401,6 +401,13 @@ def run_claude_hook(stdin=None, stdout=None, *, width: int | None = None, use_as
     # A first batch starts afresh: a file already there belongs to an earlier
     # run of the same message id, after an interrupt or a resume.
     saved = _read_state_after(path, index) if path and index != 0 else None
+    initial_index = None
+    if path and index == 0:
+        try:
+            with open(path, encoding="utf-8") as f:
+                initial_index = _saved_index(f.read())
+        except OSError:
+            pass
     # A later batch stopped waiting for this one and saved its own state.
     overtaken = saved is not None and index is not None and (_saved_index(saved) or 0) > index
     if saved is not None and not overtaken:
@@ -431,7 +438,16 @@ def run_claude_hook(stdin=None, stdout=None, *, width: int | None = None, use_as
                 state = json.loads(renderer.to_json())
                 if index is not None:
                     state["next_index"] = index + 1
-                _write_state(path, json.dumps(state))
+                # Re-check whether a later batch wrote state while this batch was scanning.
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        current_index = _saved_index(f.read())
+                except OSError:
+                    current_index = None
+                if index is not None and current_index is not None and current_index > max(index, initial_index or 0):
+                    parts += renderer.scan("", final=True)
+                else:
+                    _write_state(path, json.dumps(state))
             except OSError:
                 # The next batch would resume from an older saved state, so
                 # show what is held as written and drop that state.
