@@ -430,7 +430,27 @@ treeView-beta
  README.md
 ```
 
-**Features:** indentation or text pasted from `tree`, `## description`, `:::highlight`, quoted names, `%%` comments
+Text pasted from the `tree` command is read as it is, so an existing listing only needs the first line:
+
+```mermaid
+treeView-beta
+.
+├── src
+│   ├── cli.py
+│   └── parser
+│       └── flowchart.py
+└── README.md
+```
+
+| Syntax | Meaning |
+|--------|---------|
+| `name/` | A folder; the `/` is kept |
+| `"my file.txt"` | A name with blanks |
+| `name ## text` | A description, lined up in one column |
+| `name :::highlight` | Marks the row with `▶` |
+| `name icon(...)` | Read and not drawn |
+
+**Features:** indentation or pasted `tree` output, descriptions, highlighted rows, quoted names, entity codes, `%%` comments, `--ascii` (`|--` and `` `-- ``). Nesting is drawn up to 64 levels deep, and `--width` shortens descriptions, never names.
 
 ### Treemaps
 

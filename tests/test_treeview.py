@@ -128,3 +128,57 @@ def test_a_box_glyph_in_an_indented_source_is_part_of_a_name():
 
 def test_heavy_branches_from_tree_are_read_too():
     assert render("treeView-beta\nroot\n┣━━ a\n┃   ┗━━ b\n┗━━ c\n") == "root\n├── a\n│   └── b\n└── c"
+
+
+def test_names_in_many_scripts_keep_one_description_column():
+    from termaid.utils import display_width
+    src = (
+        "treeView-beta\n  🚀 launch/ ## rocket\n    ❤️ love.txt ## heart\n    🇪🇸 españa.md ## flag\n"
+        "  日本語/ ## Japanese\n    한국어.txt ## Korean\n  العربية/ ## Arabic\n  עברית.txt ## Hebrew\n"
+        "  ไทย/ ## Thai\n  e̊x̃.txt ## marks\n"
+    )
+    lines = render(src).split("\n")
+    words = ["rocket", "heart", "flag", "Japanese", "Korean", "Arabic", "Hebrew", "Thai", "marks"]
+    columns = {display_width(line[:line.index(word)]) for line, word in zip(lines, words)}
+    assert len(columns) == 1, lines
+
+
+def test_names_made_of_syntax_characters_are_names():
+    names = [
+        "a:::b.txt", "x##y", "-->.txt", "[brackets] {braces} (parens)", "|pipes| `ticks`",
+        "..", ".hidden", "$HOME/*.{js,ts}?", "icon(x).png",
+    ]
+    out = render("treeView-beta\n  top/\n" + "".join(f"    {name}\n" for name in names))
+    assert out.split("\n")[1:] == [("└── " if name == names[-1] else "├── ") + name for name in names]
+
+
+def test_nodes_past_the_depth_limit_hang_at_the_limit_and_none_is_lost():
+    src = "treeView-beta\n" + "".join("  " * i + f"level{i}/\n" for i in range(1, 71)) + "  " * 71 + "bottom.txt\n  sibling.txt\n"
+    lines = render(src).split("\n")
+    assert len(lines) == 72
+    indent = lambda name: next(line.index(name) for line in lines if line.endswith(name))
+    assert indent("level64/") == indent("level70/") == indent("bottom.txt") == 63 * 4
+    assert lines[-1] == "sibling.txt"
+
+
+def test_siblings_keep_their_branch_open_until_the_last_one():
+    lines = render("treeView-beta\n  a/\n    b/\n      c\n    d\n  e\n").split("\n")
+    assert lines == ["a/", "├── b/", "│   └── c", "└── d", "e"]
+
+
+def test_the_cli_and_the_hook_draw_a_tree(tmp_path, capsys):
+    import io
+    import json
+
+    from termaid.claude_hook import run_claude_hook
+    from termaid.cli import main
+
+    path = tmp_path / "t.mmd"
+    path.write_text("treeView-beta\n  src/\n    cli.py ## entry\n", encoding="utf-8")
+    assert main([str(path)]) == 0
+    assert capsys.readouterr().out == "src/\n└── cli.py  entry\n"
+
+    event = {"message_id": "", "final": True, "delta": "```mermaid\ntreeView-beta\n  src/\n    cli.py\n```\n"}
+    out = io.StringIO()
+    run_claude_hook(io.StringIO(json.dumps(event)), out, width=80)
+    assert json.loads(out.getvalue())["hookSpecificOutput"]["displayContent"] == "```\nsrc/\n└── cli.py\n```\n"

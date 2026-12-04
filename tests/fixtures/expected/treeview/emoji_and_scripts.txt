@@ -1,0 +1,17 @@
+ 🚀 launch/                            火箭 rocket
+ ├── 📦 packages/
+ │   ├── 👨‍👩‍👧 family.json            ZWJ emoji
+▶│   ├── ❤️ love.txt                   variation selector
+ │   └── 🇪🇸 españa.md                  flag
+ ├── file with  spaces & (parens).txt  quoted
+ └── naïve café.txt                    Latin accents
+ 日本語/                               Japanese
+ ├── 説明書.md                         取扱説明
+ └── 한국어.txt                        Korean
+ العربية/                              Arabic, right to left
+ └── ملف.txt                           file
+ עברית.txt                             Hebrew
+ ไทย/                                  Thai marks
+ └── ผู้ใช้.md
+ Ελληνικά.txt
+ e̊x̃.txt                                combining marks

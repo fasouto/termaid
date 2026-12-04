@@ -1,0 +1,16 @@
+weird/
+├── ## not a description          but this is
+├── a:::b.txt
+├── icon(x).png
+├── quoted//                      folder
+├── x##y
+├── <tag>.html                    entities & ♥
+├── -->.txt
+├── [brackets] {braces} (parens)
+├── |pipes| `ticks`
+├── trailing.
+├── ..
+├── .hidden
+├──    padded
+├── C:\Users\me\file.txt
+└── $HOME/*.{js,ts}?
