@@ -57,6 +57,7 @@
 - Packet: a field that ends past bit 4095 is not drawn. One field of a hundred million bits never finished
 - Class: a line with a very long run of blanks is read at once. 20,000 blanks took 17 seconds
 - xychart: a value that is not a number keeps its place as 0, so the values after it stay under their own labels
+- Bidi embeddings, overrides and isolates (`U+202A`-`U+202E`, `U+2066`-`U+2069`, `U+061C`), the line and paragraph separators and a byte order mark in mid-text are removed from labels, also when written as entity codes. An override made the terminal reverse the rest of the line, border included. The joiners and the left-to-right and right-to-left marks are text and are kept (#68, thanks @lyn1dev)
 - Mindmap: a node written with an id and a shape, such as `root((Project))` or `id[Text]`, shows only its text. The id and brackets were drawn, and `((Text))` kept one pair of brackets. `::icon(...)` and `:::class` lines are no longer drawn as nodes
 
 ## 0.14.1 (2026-11-25)

@@ -981,7 +981,17 @@ class TestControlCharacters:
 
         assert display_width("\u200bab") == 2
         assert display_width("\ufeffab") == 2
-        assert list(iter_cells("\u200bab")) == [("a", 1), ("b", 1)]
+        assert list(iter_cells("\u200bab")) == [("\u200ba", 1), ("b", 1)]
+
+    def test_a_mark_that_starts_a_label_is_kept(self):
+        """Right-to-left text often starts with an RLM; it takes no column and must not be dropped."""
+        from termaid.utils import display_width
+
+        out = render("flowchart LR\n  A[\u200fשלום abc] --> B[\u200dx]")
+        assert "\u200fשלום abc" in out and "\u200dx" in out
+        assert display_width("\u200fשלום") == 4
+        lines = out.split("\n")
+        assert display_width(lines[2][:lines[2].index("├")]) == lines[0].index("┐")
 
 
 

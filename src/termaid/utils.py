@@ -149,20 +149,25 @@ def iter_cells(text: str) -> Iterator[tuple[str, int]]:
     """Yield the terminal cells of *text* as ``(cluster, width)`` pairs.
 
     A zero-width code point shares the cell of the code point before it,
-    so a Thai tone mark stays with its letter. Width is 1 or 2.
+    so a Thai tone mark stays with its letter. An invisible format
+    character that starts the text, such as the right-to-left mark before
+    a Hebrew word, has no code point before it and shares the first cell.
+    Width is 1 or 2.
     """
-    cluster = ""
+    lead = cluster = ""
     for ch in text:
         if not cluster and _is_invisible_format(ch):
+            lead += ch
             continue
         if cluster and _is_zero_width(ch):
             cluster += ch
             continue
         if cluster:
-            yield cluster, _cluster_width(cluster)
+            yield lead + cluster, _cluster_width(cluster)
+            lead = ""
         cluster = ch
     if cluster:
-        yield cluster, _cluster_width(cluster)
+        yield lead + cluster, _cluster_width(cluster)
 
 
 def display_width(text: str) -> int:
