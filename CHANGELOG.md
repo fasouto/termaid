@@ -35,6 +35,7 @@
 - Class: `note for X` no longer covers the class beside X, and a free-standing note no longer sends lines through a box
 - Class: `class Car["Fast car"]` and backtick names are read, generics show as `Box<T>` and `List<T>`, `<br/>` breaks a note's line, and a `namespace` gets a frame when its classes sit together
 - Class with `--ascii`: lines have `+` corners, and inheritance is drawn `A`/`V`, apart from an association's `^`/`v`
+- Claude Code hook: a batch whose hook starts late no longer leaves the reply with code and prose swapped (#69). The batch after it went on without its saved state, lost the opening line of a held Mermaid block and left the fences off by one. A batch now waits 4 seconds for that state, where it waited 1. If it still has none, that batch and those after it show their text as written, and the late batch shows what was held for it, so the worst case is a diagram shown as source
 - Claude Code hook: after a Mermaid block longer than 8 KB, the next diagram in the same reply is drawn. The long block's closing fence was read as the start of a new block, which swallowed it
 - Claude Code hook and `--markdown`: a Mermaid block inside a blockquote (`> ```mermaid`) is drawn, inside the quote
 - `--show-ids` leaves every type but flowcharts as it is. It rewrote mindmap, kanban and block sources as if they were flowcharts

@@ -41,11 +41,13 @@ _MAX_HELD_CHARS = 8_192
 # batch share this limit, and those it does not reach are shown as source.
 _RENDER_SECONDS = 3
 # Claude Code can start the hook for a batch before the one for the batch
-# before it has saved its state. Wait this long for that state, then go on
-# without it. Recorded waits were under 0.1 seconds, as a batch saves before
-# it draws; the limit stays short because the text of the batch is held back
-# for all of it.
-_WAIT_SECONDS = 1
+# before it has saved its state. Wait this long for that state. Recorded
+# waits were under 0.1 seconds, as a batch saves before it draws, so the
+# full wait is only spent when the earlier batch itself starts late, on a
+# loaded machine. A batch that still has no state then gives up on the
+# message: see `_give_up`. One second was too short: late batches lost the
+# opening of a block and left the fences of the reply off by one.
+_WAIT_SECONDS = 4
 # A message that is interrupted never sends its final batch, so its state
 # file stays behind; one untouched for this long belongs to no live message.
 _STALE_STATE_SECONDS = 24 * 60 * 60
@@ -401,8 +403,49 @@ def run_claude_hook(stdin=None, stdout=None, *, width: int | None = None, use_as
     # A first batch starts afresh: a file already there belongs to an earlier
     # run of the same message id, after an interrupt or a resume.
     saved = _read_state_after(path, index) if path and index != 0 else None
+    first_found = _read(path) if path and index == 0 else None
+    saved_index = _saved_index(saved) if saved is not None else None
+    given_up = _given_up(saved)
+    if index == 0 and _given_up(first_found) is not None and _is_recent(path):
+        # The first batch itself ran late, after the batches behind it gave up.
+        _show(stdout, delta)
+        return 0
+    # The batch before this one never saved, even after the wait.
+    missed = bool(path) and index not in (None, 0) and (saved_index is None or saved_index < index)
     # A later batch stopped waiting for this one and saved its own state.
-    overtaken = saved is not None and index is not None and (_saved_index(saved) or 0) > index
+    overtaken = saved_index is not None and index is not None and saved_index > index
+
+    if missed or given_up is not None:
+        # Some batch of this message went on without the state it needed, so
+        # from there no batch knows which fences are open. Drawing on would
+        # leave the fences of the reply off by one, with code and prose
+        # swapped. Every batch from then on shows its text as written.
+        left_behind = _left_behind(saved, given_up)
+        shown = delta
+        if overtaken and _saved_index(left_behind or "") == index:
+            # This is the late batch: the state it should have started
+            # from was kept for it. It shows what that state held, then
+            # its own text, drawing only a block that it closes itself.
+            try:
+                renderer.load(left_behind)
+                shown = renderer.draw(renderer.scan(delta, final=True))
+            except ValueError:
+                pass
+        # The file stays after the final batch: a batch that runs later
+        # still has to learn that the message was given up, and to find the
+        # state left behind for it. It is removed with the stale ones.
+        if not overtaken:
+            try:
+                _write_state(path, json.dumps({
+                    "given_up": True, "next_index": index + 1, "left_behind": left_behind,
+                }))
+            except OSError:
+                pass
+        if final:
+            _remove_stale_state(folder)
+        _show(stdout, shown)
+        return 0
+
     if saved is not None and not overtaken:
         try:
             renderer.load(saved)
@@ -431,7 +474,14 @@ def run_claude_hook(stdin=None, stdout=None, *, width: int | None = None, use_as
                 state = json.loads(renderer.to_json())
                 if index is not None:
                     state["next_index"] = index + 1
-                _write_state(path, json.dumps(state))
+                now = _read(path) if index == 0 else None
+                if now is not None and now != first_found and (_saved_index(now) or 0) > 0:
+                    # A first batch that ran late: the batches after it have
+                    # saved since it started. Their state stays, and what
+                    # this one holds is shown as written.
+                    parts += renderer.scan("", final=True)
+                else:
+                    _write_state(path, json.dumps(state))
             except OSError:
                 # The next batch would resume from an older saved state, so
                 # show what is held as written and drop that state.
@@ -441,7 +491,43 @@ def run_claude_hook(stdin=None, stdout=None, *, width: int | None = None, use_as
                 except OSError:
                     pass
 
-    shown = renderer.draw(parts)
+    _show(stdout, renderer.draw(parts))
+    return 0
+
+
+def _show(stdout, shown: str) -> None:
     json.dump({"hookSpecificOutput": {"hookEventName": "MessageDisplay", "displayContent": shown}}, stdout)
     stdout.write("\n")
-    return 0
+
+
+def _read(path: str) -> str | None:
+    try:
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def _is_recent(path: str) -> bool:
+    """Whether the state file was written by this run of the message, not one before an interrupt or a resume."""
+    try:
+        return time.time() - os.stat(path).st_mtime < 60
+    except OSError:
+        return False
+
+
+def _given_up(saved: str | None) -> dict | None:
+    """The saved state when it says a batch gave up on drawing this message."""
+    try:
+        state = json.loads(saved) if saved else None
+    except ValueError:
+        return None
+    return state if isinstance(state, dict) and state.get("given_up") is True else None
+
+
+def _left_behind(saved: str | None, given_up: dict | None) -> str | None:
+    """The last state a batch saved before one gave up, kept for the late batch that should have read it."""
+    if given_up is not None:
+        kept = given_up.get("left_behind")
+        return kept if isinstance(kept, str) else None
+    return saved
