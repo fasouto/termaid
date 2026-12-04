@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, NamedTuple
 
-from .utils import DIRECTIVE
+from .utils import CONTROL_CHARS, DIRECTIVE
 
 if TYPE_CHECKING:
     from .graph.model import Graph
@@ -12,15 +12,13 @@ if TYPE_CHECKING:
     from .renderer.canvas import Canvas
 
 
-__version__ = "0.14.1"
+__version__ = "0.15.0"
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n.*?\n---\s*\n", re.DOTALL)
 _LEADING_DIRECTIVES_RE = re.compile(rf"(?:{DIRECTIVE}|%%[^\n]*|\s+)*")
 
 
-# C0 and C1 control characters, except tab and newline. In a label they would
-# reach the terminal as escape sequences, title changes or cursor moves.
-_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+_CONTROL_CHARS_RE = CONTROL_CHARS
 _CARRIAGE_RETURN_RE = re.compile(r"\r\n?")
 
 
@@ -29,9 +27,17 @@ def _strip_frontmatter(text: str) -> str:
     return _FRONTMATTER_RE.sub("", text)
 
 
+def _frontmatter_title(source: str) -> str:
+    """The ``title:`` of the source's YAML frontmatter, or ""."""
+    cleaned = _CONTROL_CHARS_RE.sub("", _CARRIAGE_RETURN_RE.sub("\n", source)).strip()
+    match = _FRONTMATTER_RE.match(cleaned)
+    title = re.search(r"^title:[ \t]*(.*?)[ \t]*$", match.group(0), re.MULTILINE) if match else None
+    return title.group(1).strip("\"'") if title else ""
+
+
 def _prepare_source(source: str) -> str:
     """Normalize line endings, drop control characters, a byte order mark and frontmatter."""
-    text = _CONTROL_CHARS_RE.sub("", _CARRIAGE_RETURN_RE.sub("\n", source.lstrip("\ufeff")))
+    text = _CONTROL_CHARS_RE.sub("", _CARRIAGE_RETURN_RE.sub("\n", source))
     return _strip_frontmatter(text.strip())
 
 
@@ -44,7 +50,7 @@ def _skip_directives(text: str) -> str:
 _DRAWN_TYPES = (
     "stateDiagram", "sequenceDiagram", "classDiagram", "erDiagram", "block", "gitGraph",
     "gantt", "pie", "treemap", "mindmap", "packet", "xychart", "journey", "timeline",
-    "kanban", "quadrantChart", "architecture",
+    "kanban", "quadrantChart", "architecture", "treeView",
 )
 # Mermaid types termaid has no renderer for: keyword prefix, lower case, and its name.
 _NOT_DRAWN_TYPES = (
@@ -265,12 +271,14 @@ def _render_canvas(
     if text.startswith("gantt"):
         from .parser.gantt import parse_gantt
         from .renderer.gantt import render_gantt
-        return _Rendered(render_gantt(parse_gantt(text), use_ascii=use_ascii))
+        return _Rendered(render_gantt(
+            parse_gantt(text), use_ascii=use_ascii, padding_x=padding_x, max_label_width=max_label_width,
+        ))
 
     if text.startswith("pie"):
         from .parser.piechart import parse_pie_chart
         from .renderer.piechart import render_pie_chart
-        return _Rendered(render_pie_chart(parse_pie_chart(text), use_ascii=use_ascii))
+        return _Rendered(render_pie_chart(parse_pie_chart(text), use_ascii=use_ascii, max_label_width=max_label_width))
 
     if text.startswith("treemap"):
         from .parser.treemap import parse_treemap
@@ -280,23 +288,36 @@ def _render_canvas(
     if text.startswith("mindmap"):
         from .parser.mindmap import parse_mindmap
         from .renderer.mindmap import render_mindmap
-        return _Rendered(render_mindmap(parse_mindmap(text), use_ascii=use_ascii, rounded=rounded_edges))
+        return _Rendered(render_mindmap(
+            parse_mindmap(text), use_ascii=use_ascii, rounded=rounded_edges, max_label_width=max_label_width,
+        ))
 
     if text.startswith("packet"):
         from .parser.packet import parse_packet
         from .renderer.packet import render_packet
         packet_extra = {"padding_y": padding_y} if padding_y != 2 else {}
-        return _Rendered(render_packet(parse_packet(text), use_ascii=use_ascii, rounded=rounded_edges, **packet_extra))
+        packet = parse_packet(text)
+        packet.title = packet.title or _frontmatter_title(source)
+        return _Rendered(render_packet(
+            packet, use_ascii=use_ascii, rounded=rounded_edges, max_label_width=max_label_width, **packet_extra,
+        ))
 
     if text.startswith("xychart"):
         from .parser.xychart import parse_xychart
         from .renderer.xychart import render_xychart
-        return _Rendered(render_xychart(parse_xychart(text), use_ascii=use_ascii, rounded=rounded_edges))
+        return _Rendered(render_xychart(
+            parse_xychart(text), use_ascii=use_ascii, rounded=rounded_edges, max_label_width=max_label_width,
+        ))
 
     if text.startswith("journey"):
         from .parser.journey import parse_journey
         from .renderer.journey import render_journey
         return _Rendered(render_journey(parse_journey(text), use_ascii=use_ascii, cs=cs, rounded=rounded_edges, **extra))
+
+    if text.startswith("treeView"):
+        from .parser.treeview import parse_treeview
+        from .renderer.treeview import render_treeview
+        return _Rendered(render_treeview(parse_treeview(text), use_ascii=use_ascii, max_label_width=max_label_width))
 
     if text.startswith("timeline"):
         from .parser.timeline import parse_timeline
@@ -306,17 +327,22 @@ def _render_canvas(
     if text.startswith("kanban"):
         from .parser.kanban import parse_kanban
         from .renderer.kanban import render_kanban
-        return _Rendered(render_kanban(parse_kanban(text), use_ascii=use_ascii, cs=cs, **extra))
+        return _Rendered(render_kanban(
+            parse_kanban(text), use_ascii=use_ascii, cs=cs, max_label_width=max_label_width, **extra,
+        ))
 
     if text.startswith("quadrantChart"):
         from .parser.quadrant import parse_quadrant
         from .renderer.quadrant import render_quadrant
-        return _Rendered(render_quadrant(parse_quadrant(text), use_ascii=use_ascii))
+        return _Rendered(render_quadrant(parse_quadrant(text), use_ascii=use_ascii, max_label_width=max_label_width))
 
     from .renderer import draw
     graph = _parse_graph(text)
     if text.startswith("architecture"):
         inline_edge_labels = False
+        if use_ascii:
+            from .parser.architecture import drop_icons
+            drop_icons(graph)
     canvas = draw.render_graph_canvas(
         graph,
         cs=cs,
@@ -355,7 +381,9 @@ def render(
         inline_edge_labels: Attach flowchart labels directly to their edges
         max_label_width: Wrap labels wider than this many columns at word
             boundaries. Applies to flowcharts (default 20) and sequence
-            diagrams (unwrapped by default); other diagram types ignore it.
+            diagrams (unwrapped by default), and mindmaps. Pie, quadrant, XY
+            and packet charts narrow to about this many columns. Other
+            diagram types ignore it.
         arrow_style: Arrowheads for Unicode output: ``"pointer"`` (default,
             ``► ◄ ▼ ▲``), ``"triangle"`` (``▶ ◀ ▼ ▲``) or ``"outline"``
             (``▷ ◁ ▽ △``). Class diagrams keep solid dependency arrows with
@@ -417,7 +445,9 @@ def render_rich(
         inline_edge_labels: Attach flowchart labels directly to their edges
         max_label_width: Wrap labels wider than this many columns at word
             boundaries. Applies to flowcharts (default 20) and sequence
-            diagrams (unwrapped by default); other diagram types ignore it.
+            diagrams (unwrapped by default), and mindmaps. Pie, quadrant, XY
+            and packet charts narrow to about this many columns. Other
+            diagram types ignore it.
         arrow_style: Arrowheads for Unicode output: ``"pointer"`` (default,
             ``► ◄ ▼ ▲``), ``"triangle"`` (``▶ ◀ ▼ ▲``) or ``"outline"``
             (``▷ ◁ ▽ △``). Class diagrams keep solid dependency arrows with

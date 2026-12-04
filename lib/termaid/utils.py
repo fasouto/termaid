@@ -3,16 +3,29 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from typing import Iterator
+from typing import Iterable, Iterator
 
 # A %%{...}%% directive, which may span lines. It ends at the next %%{, so an
 # unclosed one is not rescanned to the end of the source from every later %%{.
 DIRECTIVE = r"%%\{(?s:(?:(?!%%\{).)*?)\}%%"
 
+# C0 and C1 control characters (except tab and newline), mid-text BOM,
+# line/paragraph separators, and bidirectional embeddings/overrides/isolates.
+CONTROL_CHARS = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f"
+    r"\u061c\u2028-\u202e\u2066-\u2069"
+    r"\ufeff]"
+)
+
 # An opening Markdown fence: three or more backticks or tildes, then an info
 # string. Any indentation is accepted so that diagrams nested in list items
-# are found; the indent is removed from the diagram's lines.
-OPEN_FENCE = re.compile(r"^(?P<indent>[ \t]*)(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
+# are found, and so are blockquote markers; :func:`unfence` removes the
+# indent from the block's lines.
+# Each `>` takes only the blanks before it: letting it also take one after
+# gave two ways to read every "> ", and a quoted line that is not a fence
+# was then tried in all of them (2^n for n marks).
+OPEN_FENCE = re.compile(r"^(?P<indent>(?:[ \t]*>)*[ \t]*)(?P<fence>`{3,}|~{3,})(?P<info>.*)$")
+_QUOTE_MARK = re.compile(r"[ \t]*>[ \t]?")
 
 
 def dedent_line(line: str, width: int) -> str:
@@ -21,6 +34,34 @@ def dedent_line(line: str, width: int) -> str:
     while n < width and n < len(line) and line[n] in " \t":
         n += 1
     return line[n:]
+
+
+def _unquote(line: str, depth: int) -> str | None:
+    for _ in range(depth):
+        match = _QUOTE_MARK.match(line)
+        if match is None:
+            return None
+        line = line[match.end():]
+    return line
+
+
+def unfence(line: str, indent: str) -> str | None:
+    """*line* of a fenced block whose fence had *indent*, with that indent removed.
+
+    None when the line lacks the indent's blockquote markers, which ends
+    the quote and so the block.
+    """
+    depth = indent.count(">")
+    rest = _unquote(line, depth)
+    if rest is None:
+        return None
+    return dedent_line(rest, len(_unquote(indent, depth)))
+
+
+def closes_fence(line: str, fence: str) -> bool:
+    """Whether *line*, its indent removed, closes a block opened with *fence*."""
+    stripped = line.strip(" \t\r")
+    return len(stripped) >= len(fence) and stripped == fence[0] * len(stripped)
 
 
 _BR = re.compile(r"<br\s*/?>", re.IGNORECASE)
@@ -42,6 +83,26 @@ def line_breaks(text: str, sep: str = "\n") -> str:
         part.strip() if 0 < i < last else part.rstrip() if i == 0 else part.lstrip()
         for i, part in enumerate(parts)
     )
+
+
+_META_LINE = re.compile(r"\s*(?:acc(?:Title|Descr)\s*:|accDescr\s*\{|click\s+[\w-]+\s+(?:href\b|call\b|[\"']))")
+
+
+def is_meta_line(line: str) -> bool:
+    """Whether *line* is an ``accTitle:``, ``accDescr:`` or ``click`` line, which Mermaid never draws."""
+    return _META_LINE.match(line) is not None
+
+
+def without_meta_lines(lines: Iterable[str]) -> Iterator[str]:
+    """*lines* without their meta lines, an ``accDescr { … }`` block included."""
+    in_block = False
+    for line in lines:
+        if in_block:
+            in_block = "}" not in line
+        elif is_meta_line(line):
+            in_block = line.lstrip().startswith("accDescr") and "{" in line and "}" not in line
+        else:
+            yield line
 
 
 _SOFT_HYPHEN = "­"
@@ -76,22 +137,37 @@ def _cluster_width(cluster: str) -> int:
     return 1
 
 
+def _is_invisible_format(ch: str) -> bool:
+    return (
+        ch == "\u034f"
+        or (unicodedata.category(ch) == "Cf" and ch != _SOFT_HYPHEN)
+        or (0x2028 <= ord(ch) <= 0x2029)
+    )
+
+
 def iter_cells(text: str) -> Iterator[tuple[str, int]]:
     """Yield the terminal cells of *text* as ``(cluster, width)`` pairs.
 
     A zero-width code point shares the cell of the code point before it,
-    so a Thai tone mark stays with its letter. Width is 1 or 2.
+    so a Thai tone mark stays with its letter. An invisible format
+    character that starts the text, such as the right-to-left mark before
+    a Hebrew word, has no code point before it and shares the first cell.
+    Width is 1 or 2.
     """
-    cluster = ""
+    lead = cluster = ""
     for ch in text:
+        if not cluster and _is_invisible_format(ch):
+            lead += ch
+            continue
         if cluster and _is_zero_width(ch):
             cluster += ch
             continue
         if cluster:
-            yield cluster, _cluster_width(cluster)
+            yield lead + cluster, _cluster_width(cluster)
+            lead = ""
         cluster = ch
     if cluster:
-        yield cluster, _cluster_width(cluster)
+        yield lead + cluster, _cluster_width(cluster)
 
 
 def display_width(text: str) -> int:

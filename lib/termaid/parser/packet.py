@@ -16,6 +16,11 @@ from __future__ import annotations
 import re
 
 from ..model.packet import Packet, PacketField
+from ..utils import line_breaks, without_meta_lines
+
+
+# A packet is drawn a row per 32 bits; past this it is no longer a diagram.
+_MAX_BITS = 4096
 
 
 def parse_packet(text: str) -> Packet:
@@ -28,13 +33,18 @@ def parse_packet(text: str) -> Packet:
 
     next_bit = 0
 
-    for line in lines[1:]:  # skip "packet-beta" header
+    for line in without_meta_lines(lines[1:]):  # skip "packet-beta" header
         comment_idx = line.find("%%")
         if comment_idx >= 0:
             line = line[:comment_idx]
 
-        stripped = line.strip()
+        # Every label here has one row.
+        stripped = line_breaks(line.strip(), " ")
         if not stripped:
+            continue
+
+        if stripped.lower().startswith("title "):
+            packet.title = stripped[6:].strip().strip('"')
             continue
 
         # Try: start-end: "label" or start-end: label
@@ -70,6 +80,9 @@ def parse_packet(text: str) -> Packet:
     # As in Mermaid, each field must start where the last one ended
     fields, next_bit = [], 0
     for f in packet.fields:
+        if f.end >= _MAX_BITS:
+            packet.warnings.append(f"Packet field {f.start}-{f.end} is past bit {_MAX_BITS - 1}, the last one drawn")
+            break
         if f.start != next_bit or f.end < f.start:
             packet.warnings.append(f"Packet field {f.start}-{f.end} is invalid: expected it to start at bit {next_bit}")
             continue
