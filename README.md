@@ -11,7 +11,7 @@
 ## Features
 
 - **Draws the Mermaid diagrams in Claude Code's replies as they stream** ([setup](#claude-code-plugin)). It also draws the Mermaid blocks in Markdown files
-- 18 diagram types: flowcharts, sequence, class, ER, state, block, git, gantt, architecture, pie, treemap, mindmap, timeline, kanban, quadrant, XY chart, user journey, and packet
+- 19 diagram types: flowcharts, sequence, class, ER, state, block, git, gantt, architecture, pie, treemap, tree view, mindmap, timeline, kanban, quadrant, XY chart, user journey, and packet
 - No dependencies. The core is pure Python
 - Fits the terminal width: it tightens spacing first, then wraps labels at word boundaries
 - Colored output with Rich and a TUI widget for Textual, as optional extras, with 11 themes
@@ -410,6 +410,27 @@ pie title Pets adopted by volunteers
 ```
 
 **Features:** `title`, `showData` (display raw values), `%%` comments
+
+### Tree views
+
+```mermaid
+treeView-beta
+    src/
+        cli.py ## the command line
+        parser/
+            flowchart.py :::highlight
+    README.md
+```
+
+```
+ src/
+ ├── cli.py            the command line
+ └── parser/
+▶    └── flowchart.py
+ README.md
+```
+
+**Features:** indentation or text pasted from `tree`, `## description`, `:::highlight`, quoted names, `%%` comments
 
 ### Treemaps
 

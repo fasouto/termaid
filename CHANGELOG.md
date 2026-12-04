@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- Tree view diagrams (`treeView-beta`, new in Mermaid 13): a file or folder tree, drawn the way `tree` prints one. Nodes are written by indentation or pasted from `tree` output; `## text` describes a node, `:::highlight` marks its row, and quoted names may hold blanks. The drawings match Mermaid 13's own text renderer
+
 ### Behavior changes
 - Class and ER diagrams have a new layout. Boxes are placed in rows by their longest chain of links, so every link runs down to a later row, as in Mermaid. Diagrams that drew a chain as boxes side by side joined by a level line now stack it, and come out taller and narrower
 - Class: a note is a box of its own, joined to its class by a dashed line

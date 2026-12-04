@@ -1,0 +1,9 @@
+ src/
+ ├── termaid/
+ │   ├── cli.py            the command line
+ │   ├── my file.txt
+ │   └── parser/
+▶│       └── flowchart.py
+ └── README.md
+ tests/
+ pyproject.toml

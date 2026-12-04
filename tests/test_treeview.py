@@ -1,0 +1,118 @@
+"""Tree views: the lines drawn for a `treeView-beta` source.
+
+The expected drawings are what Mermaid 13's own text renderer prints for
+the same sources (checked against 13.0.0-alpha.4).
+"""
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from termaid import render, type_problem
+from termaid.parser.treeview import parse_treeview
+
+PROJECT = """treeView-beta
+  title My project
+  src/
+    termaid/
+      cli.py ## the command line
+      "my file.txt"
+      parser/ icon(folder)
+        flowchart.py :::highlight
+    README.md
+  tests/
+  pyproject.toml
+"""
+
+
+def test_a_tree_is_drawn_like_tree_prints_it():
+    assert render(PROJECT).split("\n") == [
+        " src/",
+        " ├── termaid/",
+        " │   ├── cli.py            the command line",
+        " │   ├── my file.txt",
+        " │   └── parser/",
+        "▶│       └── flowchart.py",
+        " └── README.md",
+        " tests/",
+        " pyproject.toml",
+    ]
+
+
+def test_ascii_uses_plain_branches():
+    out = render(PROJECT, use_ascii=True)
+    assert out.isascii()
+    assert " |   `-- parser/" in out and ">|       `-- flowchart.py" in out
+
+
+def test_text_pasted_from_tree_reads_back_the_same():
+    drawn = ".\n├── src\n│   ├── cli.py\n│   └── parser\n│       └── flowchart.py\n└── README.md"
+    assert render("treeView-beta\n" + drawn + "\n") == drawn
+    # A drawing of ours pasted back draws itself again.
+    again = render("treeView-beta\n  a/\n    b\n    c/\n      d\n  e\n")
+    assert render("treeView-beta\n" + again + "\n") == again
+
+
+def test_a_node_goes_under_the_nearest_earlier_node_with_less_indent():
+    assert render("treeView-beta\na\n      deep\n   mid\n shallow\nb/\n").split("\n") == [
+        "a", "├── deep", "├── mid", "└── shallow", "b/",
+    ]
+
+
+def test_descriptions_share_one_column_two_cells_past_the_longest_line():
+    lines = render("treeView-beta\n  a ## first\n  longer-name/\n    x ## second\n").split("\n")
+    assert lines[0].index("first") == lines[2].index("second") == len("longer-name/") + 2
+
+
+def test_no_gutter_without_a_highlighted_row():
+    assert render("treeView-beta\n  a\n    b\n") == "a\n└── b"
+
+
+@pytest.mark.parametrize("line, name, description", [
+    ('"my file.txt"', "my file.txt", ""),
+    ('"docs"/ ## notes', "docs/", "notes"),
+    ("a b  c/ icon(logos:react) :::highlight ## two  words", "a b  c/", "two  words"),
+    ("x##y", "x##y", ""),
+    ("sub ##", "sub", ""),
+    ("heart #9829; ## I #9829; it", "heart ♥", "I ♥ it"),
+    ("two<br/>lines", "two lines", ""),
+])
+def test_what_a_line_writes(line, name, description):
+    (node,) = parse_treeview(f"treeView-beta\n  {line}\n").roots
+    assert (node.name, node.description) == (name, description)
+
+
+def test_lines_that_are_not_nodes_are_left_out():
+    src = "treeView-beta\n  title T\n  accTitle: x\n  accDescr { long\n  text }\n  %% comment\n  icon(none)\n  real\n"
+    tree = parse_treeview(src)
+    assert [n.name for n in tree.roots] == ["real"] and tree.title == "T"
+    assert render(src) == "real"
+
+
+def test_wide_names_keep_the_description_column_straight():
+    lines = render("treeView-beta\n  文档/\n    说明.md ## 项目说明\n  src/\n    main.py ## entry point\n").split("\n")
+    from termaid.utils import display_width
+    assert display_width(lines[1][:lines[1].index("项目说明")]) == lines[3].index("entry point")
+
+
+def test_fitting_to_a_width_cuts_descriptions_not_names():
+    out = render(PROJECT, max_label_width=3)
+    assert "cli.py            th…" in out and "flowchart.py" in out
+
+
+def test_an_empty_tree_draws_nothing_and_is_a_known_type():
+    assert render("treeView-beta\n") == ""
+    assert type_problem("treeView-beta\n  a\n") is None
+
+
+def test_a_very_deep_and_a_very_long_tree_draw_at_once():
+    start = time.perf_counter()
+    deep = "treeView-beta\n" + "".join(" " * i + f"d{i}\n" for i in range(1, 3000))
+    out = render(deep)
+    assert out.count("\n") == 2998 and "d2999" in out
+    # Past 64 levels a node hangs at that depth, so the drawing stays narrow.
+    assert max(map(len, out.split("\n"))) < 64 * 4 + 10
+    wide = "treeView-beta\n" + "".join(f"  f{i} ## file {i}\n" for i in range(5000))
+    assert render(wide).count("\n") == 4999
+    assert time.perf_counter() - start < 5

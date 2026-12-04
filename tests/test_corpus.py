@@ -11,7 +11,7 @@ FIXTURES = REPO / "tests" / "fixtures"
 DIAGRAM_TYPES = {
     "flowcharts", "statediagram", "sequence", "classdiagram", "erdiagram", "blockdiagram",
     "gitgraph", "gantt", "xychart", "pie", "mindmap", "timeline", "kanban", "journey",
-    "quadrant", "packet", "treemap", "architecture",
+    "quadrant", "packet", "treemap", "architecture", "treeview",
 }
 
 

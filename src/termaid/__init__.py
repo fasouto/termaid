@@ -50,7 +50,7 @@ def _skip_directives(text: str) -> str:
 _DRAWN_TYPES = (
     "stateDiagram", "sequenceDiagram", "classDiagram", "erDiagram", "block", "gitGraph",
     "gantt", "pie", "treemap", "mindmap", "packet", "xychart", "journey", "timeline",
-    "kanban", "quadrantChart", "architecture",
+    "kanban", "quadrantChart", "architecture", "treeView",
 )
 # Mermaid types termaid has no renderer for: keyword prefix, lower case, and its name.
 _NOT_DRAWN_TYPES = (
@@ -313,6 +313,11 @@ def _render_canvas(
         from .parser.journey import parse_journey
         from .renderer.journey import render_journey
         return _Rendered(render_journey(parse_journey(text), use_ascii=use_ascii, cs=cs, rounded=rounded_edges, **extra))
+
+    if text.startswith("treeView"):
+        from .parser.treeview import parse_treeview
+        from .renderer.treeview import render_treeview
+        return _Rendered(render_treeview(parse_treeview(text), use_ascii=use_ascii, max_label_width=max_label_width))
 
     if text.startswith("timeline"):
         from .parser.timeline import parse_timeline
