@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.0 (2026-12-04)
 
 ### Added
 - Tree view diagrams (`treeView-beta`, new in Mermaid 13): a file or folder tree, drawn the way `tree` prints one. Nodes are written by indentation or pasted from `tree` output; `## text` describes a node, `:::highlight` marks its row, and quoted names may hold blanks. The drawings match Mermaid 13's own text renderer
