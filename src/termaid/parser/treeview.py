@@ -30,6 +30,7 @@ _BRANCH = "├└┣┗"
 _BOX = _BRANCH + "─━│┃"
 # What may follow a name: an icon, a class or a description, each after a blank.
 _ANNOTATION = re.compile(r"[ \t]+(?:icon\([^)]*\)|:::|##)")
+_ONLY_ANNOTATIONS = re.compile(r"(?:icon\([^)]*\)|:::[\w-]+|[ \t])+(?:##.*)?")
 _CLASS = re.compile(r":::([\w-]+)")
 _ICON = re.compile(r"icon\([^)]*\)")
 _TAB_WIDTH = 4
@@ -80,7 +81,13 @@ def _levels(lines: list[str]) -> list[tuple[int, str]]:
     Output pasted from ``tree`` is read by its branch glyphs: the column
     of the first one past column 0 is the width of a step.
     """
-    if not any(ch in _BOX for line in lines for ch in line):
+    # Pasted `tree` output never indents a line without a branch before
+    # its name. A source that does is written by indentation, and a box
+    # glyph in it is part of a name.
+    pasted = any(ch in _BOX for line in lines for ch in line) and not any(
+        line[:1] in " \t" and not any(ch in _BOX for ch in line) for line in lines
+    )
+    if not pasted:
         return [(len(line) - len(line.lstrip()), line.strip()) for line in lines]
 
     expanded = [line.expandtabs(_TAB_WIDTH) for line in lines]
@@ -110,9 +117,13 @@ def _node(content: str) -> TreeNode | None:
             name, tail = name + "/", tail[1:]
         tail = " " + tail.lstrip() if tail.strip() else ""
     else:
-        match = _ANNOTATION.search(" " + content)
-        cut = match.start() - 1 if match else len(content)
-        name, tail = content[:max(cut, 0)].rstrip(), content[max(cut, 0):]
+        # An annotation comes after a name: `icon(x).png` is a name, and a
+        # line of annotations alone writes no node.
+        if _ONLY_ANNOTATIONS.fullmatch(content):
+            return None
+        match = _ANNOTATION.search(content)
+        cut = match.start() if match else len(content)
+        name, tail = content[:cut].rstrip(), content[cut:]
 
     description = ""
     found = re.search(r"(?:^|[ \t])##", tail)

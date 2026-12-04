@@ -74,6 +74,9 @@ def test_no_gutter_without_a_highlighted_row():
     ('"docs"/ ## notes', "docs/", "notes"),
     ("a b  c/ icon(logos:react) :::highlight ## two  words", "a b  c/", "two  words"),
     ("x##y", "x##y", ""),
+    ("icon(x).png icon(folder) ## a name that looks like an icon", "icon(x).png", "a name that looks like an icon"),
+    ("a:::b.txt", "a:::b.txt", ""),
+    ("C:\\Users\\me\\file.txt", "C:\\Users\\me\\file.txt", ""),
     ("sub ##", "sub", ""),
     ("heart #9829; ## I #9829; it", "heart ♥", "I ♥ it"),
     ("two<br/>lines", "two lines", ""),
@@ -116,3 +119,12 @@ def test_a_very_deep_and_a_very_long_tree_draw_at_once():
     wide = "treeView-beta\n" + "".join(f"  f{i} ## file {i}\n" for i in range(5000))
     assert render(wide).count("\n") == 4999
     assert time.perf_counter() - start < 5
+
+
+def test_a_box_glyph_in_an_indented_source_is_part_of_a_name():
+    """Only text pasted from `tree` is read by its branches; one odd name must not flatten an indented tree."""
+    assert render("treeView-beta\n  top/\n    ├── odd name\n    plain\n") == "top/\n├── ├── odd name\n└── plain"
+
+
+def test_heavy_branches_from_tree_are_read_too():
+    assert render("treeView-beta\nroot\n┣━━ a\n┃   ┗━━ b\n┗━━ c\n") == "root\n├── a\n│   └── b\n└── c"
