@@ -18,7 +18,7 @@ The `/termaid:mermaid` skill draws diagrams that live in files, Markdown documen
 
 ## What it runs
 
-The plugin has one MessageDisplay hook. The hook runs `python3`, or `python` when `python3` fails, on the copy of termaid bundled in `lib/`. It runs locally and uses no network access.
+The plugin has two hooks. A SessionStart hook prints a short note at the start of each session that tells Claude to write diagrams as `mermaid` blocks, which types termaid draws, and to keep them narrow. It only reads a text file bundled with the plugin; set `TERMAID_SESSION_HINT=off` to turn it off. A MessageDisplay hook draws the blocks. That hook runs `python3`, or `python` when `python3` fails, on the copy of termaid bundled in `lib/`. It runs locally and uses no network access.
 
 The hook keeps a small state file for each message in a private folder under the system temp directory. This lets it draw a diagram that is split across several streamed batches.
 

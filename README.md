@@ -693,6 +693,8 @@ have. It adds:
   on each reply and draws its mermaid blocks in place. It only changes what you see. The
   transcript keeps the source, and if `python3` is missing or termaid fails, the hook does
   nothing and Claude Code shows the original text.
+- a `SessionStart` hook that tells Claude, in a short note at the start of each session, to write
+  diagrams as mermaid blocks and not to draw them by hand. Set `TERMAID_SESSION_HINT=off` to turn it off.
 - a `/termaid:mermaid` skill for explicit requests, such as rendering a file or the
   diagrams in a PR description.
 

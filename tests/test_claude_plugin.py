@@ -149,3 +149,50 @@ def test_cli_through_launcher_reads_stdin(built):
     assert result.returncode == 0, result.stderr
     assert "┌" in result.stdout
 
+
+
+def _session_start(root, **env):
+    hooks = json.loads((root / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+    (entry,) = hooks["hooks"]["SessionStart"]
+    command = entry["hooks"][0]["command"]
+    env = {"PATH": "/usr/bin:/bin", "CLAUDE_PLUGIN_ROOT": str(root), **env}
+    return entry, subprocess.run(["/bin/sh", "-c", command], capture_output=True, encoding="utf-8", env=env)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="runs the hook command through /bin/sh")
+class TestSessionStartHint:
+    """Each session starts with a short note telling Claude to write diagrams
+    as mermaid blocks, so the drawing hook has something to draw."""
+
+    def test_the_note_is_printed_and_says_what_to_write(self, built):
+        entry, done = _session_start(built)
+        assert done.returncode == 0 and done.stderr == ""
+        assert "```mermaid" in done.stdout and "by hand" in done.stdout
+        # It names the tree type, which Claude would otherwise draw by hand.
+        assert "treeView-beta" in done.stdout
+        assert set(entry["matcher"].split("|")) == {"startup", "resume", "clear", "compact"}
+
+    def test_the_note_is_short(self, built):
+        _, done = _session_start(built)
+        assert len(done.stdout.split()) <= 160
+
+    def test_every_type_it_names_is_one_termaid_draws(self, built):
+        _, done = _session_start(built)
+        line = next(line for line in done.stdout.split("\n") if line.startswith("- Types it draws"))
+        names = re.findall(r"[A-Za-z]+(?:-beta|-v2)?", line.split(":", 1)[1].split(" for a tree")[0])
+        names = [n for n in names if n not in ("and",)]
+        assert len(names) >= 18
+        for name in names:
+            assert termaid.type_problem(name + "\n") is None, name
+
+    def test_it_can_be_turned_off(self, built):
+        _, done = _session_start(built, TERMAID_SESSION_HINT="off")
+        assert done.returncode == 0 and done.stdout == ""
+
+    def test_a_missing_note_prints_nothing_and_does_not_fail(self, built, tmp_path):
+        import shutil
+        copy = tmp_path / "plugin-without-note"
+        shutil.copytree(built, copy)
+        (copy / "hooks" / "session-start.md").unlink()
+        _, done = _session_start(copy)
+        assert done.returncode == 0 and done.stdout == ""

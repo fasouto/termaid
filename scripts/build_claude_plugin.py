@@ -15,6 +15,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COPIES = [
     ("claude-plugin/.claude-plugin/plugin.json", ".claude-plugin/plugin.json"),
     ("claude-plugin/hooks/hooks.json", "hooks/hooks.json"),
+    ("claude-plugin/hooks/session-start.md", "hooks/session-start.md"),
     ("claude-plugin/scripts/termaid.py", "scripts/termaid.py"),
     ("claude-plugin/skills/mermaid/SKILL.md", "skills/mermaid/SKILL.md"),
     ("claude-plugin/README.md", "README.md"),

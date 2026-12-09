@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Added
+- Claude Code plugin: a note at the start of each session tells Claude to write diagrams as `mermaid` blocks, not to draw them by hand, which types termaid draws (tree views for file trees among them) and to keep them narrow. Until now only the skill's description said so, and Claude sometimes drew boxes by hand, which the plugin cannot redraw. `TERMAID_SESSION_HINT=off` turns the note off
+
 ### Behavior changes
 - Flowchart, state and architecture: a box is as wide as its own label needs, and never narrower than 9 columns. Boxes were stretched to the widest box of their column or layer, so a short label could sit in a very wide box
 - Flowchart, state and architecture: boxes are 3 rows tall by default. `padding_y` (`--padding-y`) now defaults to 0; pass 2 for the 5-row boxes of earlier versions. A box keeps more rows where it needs them: a label of several lines, a cylinder's lid, a double circle's inner ring, or two edges arriving on one side
