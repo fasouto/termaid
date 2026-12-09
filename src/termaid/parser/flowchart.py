@@ -290,7 +290,7 @@ def _link_text(raw: str) -> str:
     plain = _markdown_plain(raw, "\n")
     if plain is not None:
         return plain
-    return _decode_entities(line_breaks(_strip_quotes(raw.strip())))
+    return _decode_entities(line_breaks(_strip_quotes(raw.strip())).replace("\\n", "\n"))
 
 
 def _strip_quotes(text: str) -> str:
