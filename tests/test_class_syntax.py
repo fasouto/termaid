@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from termaid import render
+from termaid.parser.classdiagram import parse_class_diagram
 
 
 class TestClassNames:
@@ -27,6 +28,26 @@ class TestClassNames:
         assert "+List<T> items" in out
         assert "List<List<int>>" in out
         assert "~" not in out
+
+    def test_generic_on_either_side_of_a_relationship(self):
+        for src in ("Foo~T~ <|-- Bar", "Foo~T~ --> Bar", "Bar --|> Foo~T~", "Bar<|--Foo~T~"):
+            d = parse_class_diagram("classDiagram\n  " + src)
+            assert set(d.classes) == {"Foo", "Bar"}, src
+            assert len(d.relationships) == 1, src
+            out = render("classDiagram\n  " + src)
+            assert "Foo<T>" in out and "Bar" in out and "~" not in out, src
+
+    def test_generic_relationship_beside_others_keeps_every_class(self):
+        out = render("classDiagram\n  Bar --|> Foo~T~\n  Baz --> Bar")
+        assert "Foo<T>" in out and "Bar" in out and "Baz" in out
+
+    def test_generic_declared_then_related(self):
+        out = render("classDiagram\n  class Foo~T~\n  Foo~T~ <|-- Bar")
+        assert "Foo<T>" in out and "Bar" in out
+
+    def test_nested_generic_in_a_relationship_and_member(self):
+        out = render("classDiagram\n  Foo~List~int~~ --> Bar\n  Foo~List~int~~ : +int size")
+        assert "Foo<List<int>>" in out and "+int size" in out and "Bar" in out
 
 
 class TestBreaksAndNamespaces:
