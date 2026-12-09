@@ -86,6 +86,21 @@ class NodePlacement:
 
 
 @dataclass
+class Divider:
+    """A dashed line parting two concurrent regions of a composite state,
+    along one grid lane: a column when *upright*, else a row."""
+    subgraph_id: str
+    upright: bool
+    lane: int
+    # The nodes on each side of it
+    before: set[str]
+    after: set[str]
+    # Whether it has a slot of its own, a node's lanes wide, with no node
+    # in it; else it runs down a gap lane
+    own_slot: bool = False
+
+
+@dataclass
 class SubgraphBounds:
     subgraph: Subgraph
     x: int = 0
@@ -97,6 +112,9 @@ class SubgraphBounds:
     # The title's rows are along the bottom border: in a BT layout before
     # it is turned upside down, so that they end up under the top border.
     title_below: bool = False
+    # The dashed lines between concurrent regions, border to border: each
+    # one upright (at a column) or level (at a row), and where it is.
+    dividers: list[tuple[bool, int]] = field(default_factory=list)
 
     @property
     def title_row(self) -> int:
@@ -123,6 +141,12 @@ class GridLayout:
     side_ends: dict[tuple[str, AttachDir], list[tuple[int, bool]]] = field(default_factory=dict)
     # The side of its box each node's loops (A --> A) run out from
     loop_sides: dict[str, AttachDir] = field(default_factory=dict)
+    # The columns where lines cross each subgraph's title row, by subgraph
+    # id, that the boxes were made wide enough for; before the shift out
+    # of negative space
+    title_cuts: dict[str, list[int]] = field(default_factory=dict)
+    # The lanes the dividers between concurrent regions run along
+    dividers: list[Divider] = field(default_factory=list)
 
     def is_free(self, col: int, row: int, exclude: set[str] | None = None) -> bool:
         """Check if a grid cell is not occupied by any node's 3x3 block."""
@@ -165,6 +189,8 @@ def compute_layout(
     min_lanes: dict[int, int] | None = None,
     *,
     inline_labels: bool = True,
+    title_cuts: dict[str, list[int]] | None = None,
+    regions_apart: bool = False,
 ) -> GridLayout:
     """Compute the grid layout for a graph.
 
@@ -172,7 +198,11 @@ def compute_layout(
     the ones crossing edges get. ``min_lanes`` sets the least size, in
     characters, of grid rows (LR) or columns (TD) across the flow.
     ``inline_labels`` leaves room for edge labels written into their lines
-    rather than beside them.
+    rather than beside them. ``title_cuts`` gives the columns where lines
+    cross each subgraph's title row, as a routed drawing showed them; by
+    default they are foreseen from the edge ends. ``regions_apart`` gives
+    a divider between concurrent regions side by side a lane of its own,
+    off the lanes the regions' lines run in.
     """
     gap = max(gap, 1)  # minimum 1 for arrow visibility
     # Lazy imports to avoid circular references at module load time
@@ -185,7 +215,13 @@ def compute_layout(
         separate_subgraph_layers,
     )
     from .placement import place_nodes, compute_sizes
-    from .subgraphs import compute_subgraph_bounds, expand_gaps_for_subgraphs, fit_titles
+    from .subgraphs import (
+        compute_subgraph_bounds,
+        expand_gaps_for_subgraphs,
+        fit_titles,
+        part_regions,
+        title_crossings,
+    )
     from .coordinates import adjust_for_negative_bounds, compute_draw_coords, fit_boxes_to_labels
 
     layout = GridLayout()
@@ -227,6 +263,7 @@ def compute_layout(
 
         # Step 3: Place nodes on the grid (with expanded gaps for crossings)
         place_nodes(graph, layout, layer_order, direction, gap_expansions)
+        part_regions(graph, layout, regions_apart)
 
     # Step 4: Compute column widths and row heights (with word wrapping)
     compute_sizes(graph, layout, padding_x, padding_y, gap, max_label_width, inline_labels)
@@ -234,6 +271,14 @@ def compute_layout(
     lane_sizes = layout.col_widths if direction.is_vertical else layout.row_heights
     for lane, size in (min_lanes or {}).items():
         lane_sizes[lane] = max(lane_sizes.get(lane, 1), size)
+    # A divider has a blank cell each side: in its own slot, the slot's
+    # edge lanes, as narrow as a line where no node elsewhere needs more.
+    for d in layout.dividers:
+        sizes = layout.col_widths if d.upright else layout.row_heights
+        if d.own_slot and not any((p.grid.col if d.upright else p.grid.row) == d.lane for p in layout.placements.values()):
+            sizes.update({d.lane - 1: 1, d.lane: 1, d.lane + 1: 1})
+        else:
+            sizes[d.lane] = max(sizes.get(d.lane, 1), 3)
 
     # Step 5: Expand gaps for subgraph borders and labels
     expand_gaps_for_subgraphs(graph, layout, direction)
@@ -247,6 +292,7 @@ def compute_layout(
     compute_draw_coords(layout)
 
     # Step 7: Compute subgraph bounds
+    layout.title_cuts = title_crossings(graph, layout) if title_cuts is None else title_cuts
     compute_subgraph_bounds(graph, layout)
 
     # Step 7b: Make room beside boxes stretched by a wide title

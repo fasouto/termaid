@@ -113,6 +113,9 @@ class Subgraph:
     children: list[Subgraph] = field(default_factory=list)
     direction: Direction | None = None
     parent: Subgraph | None = field(default=None, repr=False)
+    # The concurrent regions of a composite state, in order: the ids of the
+    # nodes and nested subgraphs each one holds. Empty when it has none.
+    regions: list[list[str]] = field(default_factory=list)
 
 
 @dataclass

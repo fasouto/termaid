@@ -455,3 +455,60 @@ def test_a_note_with_nothing_beside_it_does_not_widen_other_rows():
     assert "waits for a job" in noted
     load_to_run = lambda text: next(line for line in text.split("\n") if "Load" in line and "Run" in line)
     assert load_to_run(noted).strip() == load_to_run(plain).strip()
+
+
+def _divider_columns(out: str) -> list[int]:
+    """Columns where a dashed line runs from a top border tee to a bottom
+    border tee, unbroken."""
+    rows = out.split("\n")
+    found = []
+    for top, row in enumerate(rows):
+        for col, ch in enumerate(row):
+            if ch != "┬":
+                continue
+            bottom = top + 1
+            while bottom < len(rows) and col < len(rows[bottom]) and rows[bottom][col] == "┆":
+                bottom += 1
+            if bottom > top + 1 and bottom < len(rows) and col < len(rows[bottom]) and rows[bottom][col] == "┴":
+                found.append(col)
+    return found
+
+
+class TestConcurrentRegions:
+    """The regions of a composite state parted by `--` have a dashed line
+    between them, border to border, and keep the layout they had."""
+
+    SRC = "stateDiagram-v2\n state Active {\n  [*] --> A\n  --\n  [*] --> B\n }\n"
+
+    def test_side_by_side_regions_have_a_divider_between_them(self):
+        out = render(self.SRC)
+        cols = _divider_columns(out)
+        assert len(cols) == 1, out
+        row = next(r for r in out.split("\n") if " A " in r)
+        assert row.index(" A ") < cols[0] < row.index(" B "), out
+
+    def test_the_regions_keep_their_layout(self):
+        out = render(self.SRC)
+        merged = render(self.SRC.replace("  --\n", ""))
+        assert len(out.split("\n")) == len(merged.split("\n")), out
+        assert max(map(len, out.split("\n"))) <= max(map(len, merged.split("\n"))) + 3, out
+
+    def test_stacked_regions_have_a_level_divider(self):
+        out = render(self.SRC.replace("stateDiagram-v2\n", "stateDiagram-v2\n direction LR\n"))
+        assert re.search(r"├┄+┤", out), out
+
+    def test_a_line_inside_one_region_keeps_off_the_divider(self):
+        src = (
+            "stateDiagram-v2\n state Active {\n  [*] --> A\n  A --> B\n  A --> C\n  C --> A\n"
+            "  --\n  [*] --> D\n  D --> E\n }\n"
+        )
+        out = render(src)
+        assert len(_divider_columns(out)) == 1, out
+
+    def test_a_transition_between_regions_crosses_the_divider(self):
+        out = render(self.SRC.replace(" }\n", "  A --> B\n }\n"))
+        rows = out.split("\n")
+        top = next(i for i, r in enumerate(rows) if "┬" in r)
+        col = rows[top].index("┬")
+        down = "".join(r[col] if col < len(r) else " " for r in rows[top:])
+        assert re.fullmatch(r"┬┆+┼┆+┴.*", down, re.DOTALL), out

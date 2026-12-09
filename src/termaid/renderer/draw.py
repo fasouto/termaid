@@ -216,6 +216,7 @@ def _mirror(
             b.y = far - b.y - b.height
         for sb in layout.subgraph_bounds:
             sb.title_below = not sb.title_below
+            sb.dividers = [(upright, at if upright else far - 1 - at) for upright, at in sb.dividers]
         for re in routed:
             re.draw_path = [(x, far - 1 - y) for x, y in re.draw_path]
         layout.canvas_height = far
@@ -229,6 +230,8 @@ def _mirror(
             p.draw_x = far - p.draw_x - p.draw_width
         for b in boxes:
             b.x = far - b.x - b.width
+        for sb in layout.subgraph_bounds:
+            sb.dividers = [(upright, far - 1 - at if upright else at) for upright, at in sb.dividers]
         for re in routed:
             re.draw_path = [(far - 1 - x, y) for x, y in re.draw_path]
         layout.canvas_width = far
@@ -279,6 +282,19 @@ def _draw_subgraph_borders(canvas: Canvas, layout: GridLayout, cs: CharSet) -> N
             canvas.put(r, x, cs.sg_vertical, style="subgraph")
             canvas.put(r, x + w - 1, cs.sg_vertical, style="subgraph")
 
+        # Dashed lines between concurrent regions, joined to the border
+        for upright, at in sb.dividers:
+            if upright:
+                canvas.put(y, at, cs.tee_down, style="subgraph")
+                for r in range(y + 1, y + h - 1):
+                    canvas.put(r, at, cs.line_dotted_v, style="subgraph")
+                canvas.put(y + h - 1, at, cs.tee_up, style="subgraph")
+            else:
+                canvas.put(at, x, cs.tee_right, style="subgraph")
+                for c in range(x + 1, x + w - 1):
+                    canvas.put(at, c, cs.line_dotted_h, style="subgraph")
+                canvas.put(at, x + w - 1, cs.tee_left, style="subgraph")
+
 
 _Title = tuple[int, int, str]  # row, first column, text as drawn
 
@@ -311,7 +327,8 @@ def _place_titles(layout: GridLayout, routed: list[RoutedEdge], cs: CharSet) -> 
         x, row = max(0, sb.x), sb.title_row
         right = x + sb.width - 1
         label = sb.subgraph.label
-        cuts = sorted(c for c in crossed.get(row, ()) if x < c < right)
+        parts = {at for upright, at in sb.dividers if upright}
+        cuts = sorted(c for c in crossed.get(row, set()) | parts if x < c < right)
         if not cuts:
             titles.append((row, x + 2, truncate_to_width(label, max(sb.width - 4, 1), ellipsis)))
             continue
@@ -353,6 +370,9 @@ def _protect_subgraphs(canvas: Canvas, layout: GridLayout, titles: list[_Title])
         for r in range(y + 1, bottom):
             canvas.protect(r, x)
             canvas.protect(r, right)
+        for upright, at in sb.dividers:
+            for r, c in ((r, at) for r in range(y, bottom + 1)) if upright else ((at, c) for c in range(x, right + 1)):
+                canvas.protect(r, c)
     for row, col, title in titles:
         for c in range(col, col + display_width(title)):
             canvas.protect(row, c)

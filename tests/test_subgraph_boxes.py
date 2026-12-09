@@ -205,3 +205,69 @@ class TestOutsideNodeBetweenMembers:
         for title in ("Outer", "Server"):
             assert not _touch(client, subgraph_box(lines, title)), out
 
+
+class TestTitleRowCrossedAsDrawn:
+    """A box widens for its title where lines cross the title row as they
+    are drawn, not only where they were foreseen to meet its nodes."""
+
+    def test_lines_into_one_node_side_by_side(self):
+        src = (
+            "flowchart TD\n  a[Order] -->|card| pay[Pay]\n  a -->|cash| pay\n  a --> pay\n"
+            "  subgraph S [Payment step]\n    pay\n  end\n"
+        )
+        assert "Payment step" in render(src), render(src)
+
+    def test_a_line_that_crosses_the_row_away_from_its_node(self):
+        src = (
+            "flowchart RL\n  n3[[DB]]\n  n5[[End]]\n  n0 <--> n1\n  n0 -->|go| n2\n  n2 --> n3\n"
+            "  n1 <--> n4\n  n3 -.->|send email| n8\n  n4 --> n10\n  n8 --> n11\n  n11 -.-> n5\n"
+            "  subgraph S1 [Group title]\n    n5\n    n8\n    n4\n  end\n"
+        )
+        assert "Group title" in render(src), render(src)
+
+    def test_no_wider_than_the_title_where_no_line_crosses_it(self):
+        src = (
+            "flowchart TD\n  n0 --> n1\n  n0 -->|l2| n2\n  n1 --> n3\n  n3 -->|l4| n4\n  n3 --> n2\n"
+            "  subgraph S0 [A much longer group title]\n    n4\n    n3\n  end\n"
+        )
+        assert "│ A much longer group title │" in render(src), render(src)
+
+
+class TestBoxAroundItsOwnLine:
+    """A box grows over the lane beside its nodes to hold a line of its own
+    that runs there, and so reached the node past that lane."""
+
+    @pytest.mark.parametrize("d", ["TD", "BT", "LR", "RL"])
+    def test_the_node_past_the_lane_stays_outside(self, d):
+        src = (
+            f"flowchart {d}\n  a[Start] --> b[Check]\n  b --> c[Work]\n  b --> d[Done]\n  c --> a\n"
+            "  subgraph Outer\n    subgraph Inner\n      c\n    end\n  end\n"
+        )
+        assert_subgraphs(render(src), {"Outer": ["Work"]}, outside=["Start", "Check", "Done"])
+
+
+class TestNestedSubgraphsStackApart:
+    """A nested subgraph was stacked on its own, apart from the box around
+    it, so another subgraph could land between them and the two outer
+    boxes crossed."""
+
+    @pytest.mark.parametrize("d", ["TD", "BT", "LR"])
+    def test_a_box_linked_from_a_nested_one_stays_apart(self, d):
+        src = (
+            f"flowchart {d}\n"
+            "  subgraph Left\n    subgraph Deep\n      a[Alpha]\n    end\n    c[Gamma]\n  end\n"
+            "  subgraph Right\n    b[Beta]\n    subgraph Low\n      d[Delta]\n    end\n  end\n"
+            "  a --> b\n  b --> d\n  a --> c\n"
+        )
+        assert_subgraphs(render(src), {"Left": ["Alpha", "Gamma"], "Right": ["Beta", "Delta"]})
+
+    @pytest.mark.parametrize("d", ["TD", "LR"])
+    def test_boxes_linked_both_ways_through_nested_ones_stay_apart(self, d):
+        src = (
+            f"flowchart {d}\n"
+            "  subgraph Left\n    a[Alpha]\n    subgraph Deep\n      c[Gamma]\n    end\n  end\n"
+            "  subgraph Right\n    d[Delta]\n    subgraph Low\n      b[Beta]\n    end\n  end\n"
+            "  a --> b\n  b --> c\n  b --> d\n"
+        )
+        assert_subgraphs(render(src), {"Left": ["Alpha", "Gamma"], "Right": ["Beta", "Delta"]})
+
