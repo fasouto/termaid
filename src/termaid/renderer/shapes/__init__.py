@@ -384,6 +384,20 @@ def draw_parallelogram_alt(
     _draw_label(canvas, x, y, width, height, label, style=style)
 
 
+def _mark_inside(canvas: Canvas, x: int, y: int, width: int, height: int, style: str) -> None:
+    """Give the blank cells inside a styled node its style key, so a fill covers them.
+
+    On each row, the inside runs between the first and last cell of the
+    node's border, which follows the shape of a diamond or a circle too.
+    """
+    for row in range(max(y + 1, 0), min(y + height - 1, canvas.height)):
+        styles, cells = canvas._style_grid[row], canvas._grid[row]
+        columns = [c for c in range(max(x, 0), min(x + width, canvas.width)) if styles[c] == style]
+        for c in range(columns[0] + 1, columns[-1]) if len(columns) > 1 else ():
+            if cells[c] == " ":
+                styles[c] = style
+
+
 def _draw_label(
     canvas: Canvas, x: int, y: int, width: int, height: int, label: str,
     style: str = "",
@@ -391,6 +405,7 @@ def _draw_label(
     """Draw centered label text inside a shape."""
     if style.startswith(("class:", "nodestyle:")):
         label_style = f"{style}:text"  # lets classDef color: tint the label
+        _mark_inside(canvas, x, y, width, height, style)
     else:
         label_style = "label" if style else ""
     # Split on real newlines (from notes) or literal \n (from flowchart wrapping)

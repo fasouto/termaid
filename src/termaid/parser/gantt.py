@@ -250,38 +250,37 @@ def _parse_task(line: str, date_format: str) -> GanttTask | None:
         else:
             remaining.append(part)
 
-    # Parse remaining: [id], [start|after X], [end|duration]
-    for part in remaining:
-        if part.lower().startswith("after "):
-            # Support multiple: "after task1 task2" - store all IDs
-            task.after = part[6:].strip()
-            continue
-        if part.lower().startswith("until "):
-            task.until = part[6:].strip()
-            continue
-
-        d = _parse_date(part, date_format)
-        if d:
-            if task.start is None and not task.after:
-                task.start = d
-            else:
-                task.end = d
-            continue
-
-        dur = _parse_duration(part)
-        if dur is not None:
-            task.duration = dur
-            continue
-
-        # Must be an ID
-        if not task.id and re.match(r'^[a-zA-Z_]\w*$', part):
-            task.id = part
+    # By position: [id,] [start | after X,] end | duration | until X. One
+    # item alone is the end, and the task starts when the previous one ends.
+    *head, end = remaining or [""]
+    if len(head) >= 2:
+        task.id = head[-2]
+    if head and not _read_start(task, head[-1], date_format):
+        # A first item that is no start is an id.
+        task.id = task.id or head[-1]
+    if end.lower().startswith("until "):
+        task.until = end[6:].strip()
+    elif (d := _parse_date(end, date_format)) is not None:
+        task.end = d
+    elif (dur := _parse_duration(end)) is not None:
+        task.duration = dur
+    elif not head:
+        task.id = end
 
     # Auto-generate ID if missing
     if not task.id:
         task.id = re.sub(r'[^a-zA-Z0-9]', '_', title.lower())[:20]
 
     return task
+
+
+def _read_start(task: GanttTask, part: str, date_format: str) -> bool:
+    """Set the task's start from *part*, a date or ``after`` ids; False if it is neither."""
+    if part.lower().startswith("after "):
+        task.after = part[6:].strip()
+        return True
+    task.start = _parse_date(part, date_format)
+    return task.start is not None
 
 
 def _parse_date(text: str, date_format: str) -> datetime | None:

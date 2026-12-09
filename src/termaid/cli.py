@@ -501,8 +501,24 @@ def _check_output(text: str, args: argparse.Namespace) -> int | None:
     return None
 
 
-def _render_one(source: str, args: argparse.Namespace, render_fn, target_width: int | None):
-    """Render one diagram with the CLI's options, fitted to target_width."""
+def _render_one(
+    source: str, args: argparse.Namespace, render_fn, target_width: int | None, line: int | None = None,
+):
+    """Render one diagram with the CLI's options, fitted to target_width.
+
+    What the parser left out or changed is reported as warnings; *line* is
+    where the diagram starts in a Markdown document.
+    """
+    from . import _warnings
+
+    for warning in _warnings(source):
+        if line is None:
+            _report(args, "diagram_warning", warning, exit_code=0, severity="warning")
+        else:
+            _report(
+                args, "diagram_warning", f"diagram at line {line}: {warning}",
+                exit_code=0, severity="warning", line=line,
+            )
     if args.show_ids:
         source = _apply_show_ids(source)
     result = render_fn(
@@ -543,7 +559,7 @@ def _render_markdown(text: str, args: argparse.Namespace, render_fn, use_color: 
             continue
         target = None if width is None else max(width - display_width(seg.indent), 1)
         try:
-            drawn = _render_one(seg.text, args, render_fn, target)
+            drawn = _render_one(seg.text, args, render_fn, target, seg.line)
         except Exception as e:
             failure = ("render_failed", str(e))
         else:

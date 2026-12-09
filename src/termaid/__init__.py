@@ -27,11 +27,16 @@ def _strip_frontmatter(text: str) -> str:
     return _FRONTMATTER_RE.sub("", text)
 
 
-def _frontmatter_title(source: str) -> str:
-    """The ``title:`` of the source's YAML frontmatter, or ""."""
+def _frontmatter(source: str) -> str:
+    """The source's YAML frontmatter block, or ""."""
     cleaned = _CONTROL_CHARS_RE.sub("", _CARRIAGE_RETURN_RE.sub("\n", source)).strip()
     match = _FRONTMATTER_RE.match(cleaned)
-    title = re.search(r"^title:[ \t]*(.*?)[ \t]*$", match.group(0), re.MULTILINE) if match else None
+    return match.group(0) if match else ""
+
+
+def _frontmatter_title(source: str) -> str:
+    """The ``title:`` of the source's YAML frontmatter, or ""."""
+    title = re.search(r"^title:[ \t]*(.*?)[ \t]*$", _frontmatter(source), re.MULTILINE)
     return title.group(1).strip("\"'") if title else ""
 
 
@@ -204,6 +209,44 @@ def _layout_width(
     return layout_width(_parse_graph(text), padding_x, padding_y, gap, max_label_width, inline_edge_labels)
 
 
+# Diagram keyword, parser module and function, for the types not drawn from a Graph.
+_PARSERS = (
+    ("sequenceDiagram", "sequence", "parse_sequence_diagram"),
+    ("classDiagram", "classdiagram", "parse_class_diagram"),
+    ("erDiagram", "erdiagram", "parse_er_diagram"),
+    ("block", "blockdiagram", "parse_block_diagram"),
+    ("gantt", "gantt", "parse_gantt"),
+    ("pie", "piechart", "parse_pie_chart"),
+    ("treemap", "treemap", "parse_treemap"),
+    ("mindmap", "mindmap", "parse_mindmap"),
+    ("packet", "packet", "parse_packet"),
+    ("xychart", "xychart", "parse_xychart"),
+    ("journey", "journey", "parse_journey"),
+    ("treeView", "treeview", "parse_treeview"),
+    ("timeline", "timeline", "parse_timeline"),
+    ("kanban", "kanban", "parse_kanban"),
+    ("quadrantChart", "quadrant", "parse_quadrant"),
+)
+
+
+def _warnings(source: str) -> list[str]:
+    """What the parser of *source* left out or changed, for the CLI to report."""
+    prepared, text = _source_text(source, False)
+    if text is None:
+        return []
+    if text.startswith("gitGraph"):
+        from .parser.gitgraph import parse_git_graph
+        return parse_git_graph(prepared, _frontmatter(source)).warnings
+    import importlib
+    for keyword, module, function in _PARSERS:
+        if text.startswith(keyword):
+            parse_fn = getattr(importlib.import_module(f".parser.{module}", __name__), function)
+            return parse_fn(text).warnings
+    # The flowchart, state and architecture parsers record no warnings, so
+    # they are not run a second time for none.
+    return []
+
+
 class _Rendered(NamedTuple):
     canvas: Canvas | None
     # Set for graph-based diagrams, whose classDef/style/linkStyle colours
@@ -268,8 +311,8 @@ def _render_canvas(
     if text.startswith("gitGraph"):
         from .parser.gitgraph import parse_git_graph
         from .renderer.gitgraph import render_git_graph
-        # gitGraph reads mainBranchName from its %%{init}%% directive.
-        return _Rendered(render_git_graph(parse_git_graph(prepared), use_ascii=use_ascii, cs=cs))
+        # gitGraph reads mainBranchName from its frontmatter or %%{init}%% directive.
+        return _Rendered(render_git_graph(parse_git_graph(prepared, _frontmatter(source)), use_ascii=use_ascii, cs=cs))
 
     if text.startswith("gantt"):
         from .parser.gantt import parse_gantt
@@ -520,9 +563,9 @@ def render_styled(
     Returns:
         ``{"version": 1, "lines": [[{"text": ..., "style": ...}, ...], ...]}``
     """
-    from .output.styled import serialize_canvas
+    from .output.styled import mark_subgraph_styles, serialize_canvas
 
-    return serialize_canvas(_render_canvas(
+    rendered = _render_canvas(
         source,
         use_ascii=use_ascii,
         padding_x=padding_x,
@@ -533,7 +576,10 @@ def render_styled(
         max_label_width=max_label_width,
         arrow_style=arrow_style,
         partial=partial,
-    ).canvas)
+    )
+    if rendered.canvas is not None and rendered.graph is not None:
+        mark_subgraph_styles(rendered.canvas, rendered.graph)
+    return serialize_canvas(rendered.canvas)
 
 
 # Imported on first use, so that the Claude hook starts fast when a reply has no diagram.

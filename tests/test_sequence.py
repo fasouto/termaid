@@ -889,3 +889,27 @@ class TestSequenceTitle:
         source = "sequenceDiagram\n  accTitle: Login\n  accDescr: How a user logs in\n  A->>B: hi"
         assert parse_sequence_diagram(source).warnings == []
         assert "Login" not in render(source)
+
+
+class TestWideNoteOverOneParticipant:
+    SOURCE = (
+        "sequenceDiagram\n  participant A\n  participant B\n  participant C\n  A->>B: hi\n"
+        "  Note over B: this is a very wide note that should not cover lifelines\n  B->>C: yo\n"
+    )
+
+    def _clear_of_neighbours(self, output: str) -> None:
+        lines = output.splitlines()
+        top = lines[next(i for i, line in enumerate(lines) if "this is" in line) - 1]
+        left, right = top.index("┌"), top.rindex("┐")
+        assert _lifeline_column(output, "A") < left - 1
+        assert _lifeline_column(output, "C") > right + 1
+
+    def test_neighbouring_lifelines_stay_clear(self):
+        output = render(self.SOURCE)
+        self._clear_of_neighbours(output)
+        assert "this is a very wide note that should not cover lifelines" in output
+
+    def test_a_note_wraps_before_the_gaps_widen_when_labels_wrap(self):
+        output = render(self.SOURCE, max_label_width=30)
+        self._clear_of_neighbours(output)
+        assert max(len(line) for line in output.splitlines()) <= 50

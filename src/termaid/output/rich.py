@@ -1,9 +1,12 @@
 """Rich renderable output adapter (optional dependency)."""
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING, Iterator
 
 from ..graph.model import Graph
+from .css_colors import CSS_COLORS
+from .styled import mark_subgraph_styles
 from ..renderer.canvas import Canvas
 from ..renderer.themes import get_theme
 
@@ -11,66 +14,86 @@ if TYPE_CHECKING:
     from rich.text import Text
 
 
-def _hex_to_rich_color(hex_color: str) -> str | None:
-    """Convert a hex color (#fff or #ffffff) to a Rich color string."""
-    h = hex_color.lstrip("#")
-    if len(h) == 3:
-        h = "".join(c * 2 for c in h)
-    if len(h) == 6:
-        return f"#{h}"
-    return None
+_HEX = re.compile(r"#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})")
 
 
-def _css_to_rich_style(props: dict[str, str]) -> str | None:
-    """Convert CSS-like properties to a Rich style string."""
+def _rich_color(value: str) -> str | None:
+    """A CSS colour as a Rich colour: hex, a CSS name or rgb(); None for anything else."""
+    from rich.color import Color, ColorParseError
+
+    value = value.replace("!important", "").strip().lower()
+    m = _HEX.fullmatch(value)
+    if m:
+        digits = m.group(1)
+        return "#" + ("".join(c * 2 for c in digits[:3]) if len(digits) <= 4 else digits[:6])
+    if value in CSS_COLORS:
+        return "#" + CSS_COLORS[value]
+    try:
+        Color.parse(value)
+    except ColorParseError:
+        return None
+    return value
+
+
+def _stroke_style(props: dict[str, str]) -> str | None:
+    """Rich style for lines: the stroke colour, bold when thick, dim when dashed."""
     parts: list[str] = []
-
-    # fill/background-color → on color
-    fill = props.get("fill") or props.get("background-color") or props.get("background")
-    if fill:
-        color = _hex_to_rich_color(fill)
-        if color:
-            parts.append(f"on {color}")
-
-    # stroke/color → foreground color
     stroke = props.get("stroke") or props.get("color")
-    if stroke:
-        color = _hex_to_rich_color(stroke)
-        if color:
-            parts.append(color)
-
-    # stroke-width → bold if thick
+    color = _rich_color(stroke) if stroke else None
+    if color:
+        parts.append(color)
     sw = props.get("stroke-width")
     if sw and sw.replace("px", "").strip() not in ("0", "1", ""):
         parts.append("bold")
-
-    # stroke-dasharray → dim for dashed
     if props.get("stroke-dasharray"):
         parts.append("dim")
-
     return " ".join(parts) if parts else None
 
 
-def _css_to_rich_text_style(props: dict[str, str]) -> str | None:
+def _fill_style(props: dict[str, str]) -> str | None:
+    """Rich background for the ``fill`` of a node or subgraph."""
+    fill = props.get("fill") or props.get("background-color") or props.get("background")
+    color = _rich_color(fill) if fill else None
+    return f"on {color}" if color else None
+
+
+def _text_style(props: dict[str, str]) -> str | None:
     """Rich style for a node's label text: Mermaid's `color` property."""
     color = props.get("color")
-    return _hex_to_rich_color(color) if color else None
+    return _rich_color(color) if color else None
 
 
-def _cell_spans(row: list[tuple[str, str]], line_length: int) -> Iterator[tuple[int, int, str, str]]:
-    """Yield ``(start, end, cell, style_key)`` string offsets for a canvas row.
+def _node_props(graph: Graph, key: str) -> dict[str, str]:
+    """The style properties behind a node style key; a node's own style
+    line adds to its classes rather than replacing them."""
+    kind, _, name = key.partition(":")
+    if kind == "class":
+        return graph.class_defs.get(name, {})
+    if kind == "subgraphstyle":
+        return graph.node_styles.get(name, {})
+    node = graph.nodes.get(name)
+    props = dict(graph.class_defs.get("default", {}))
+    if node is not None and node.style_class:
+        for class_name in node.style_class.replace(",", " ").split():
+            props.update(graph.class_defs.get(class_name, {}))
+    props.update(graph.node_styles.get(name, {}))
+    return props
+
+
+def _cell_spans(row: list[tuple[str, str]], line_length: int) -> Iterator[tuple[int, int, str, str, int]]:
+    """Yield ``(start, end, cell, style_key, column)`` for a canvas row.
 
     A cell holds a letter with its marks (several code points) or a wide
-    character's shadow (none), so offsets follow the cell text, not the
-    column. Stops at *line_length*, the row's length after rstrip.
+    character's shadow (none), so the string offsets follow the cell text,
+    not the column. Stops at *line_length*, the row's length after rstrip.
     """
     start = 0
-    for cell, style_key in row:
+    for column, (cell, style_key) in enumerate(row):
         if start >= line_length:
             return
         end = start + len(cell)
         if cell:
-            yield start, end, cell, style_key
+            yield start, end, cell, style_key, column
         start = end
 
 
@@ -111,31 +134,40 @@ def render_graph_rich(
         "italic_label": f"italic {th.label}",
     }
 
-    # Add class-based styles. Label text uses `color` when set, otherwise
-    # the theme's label style.
-    for class_name, props in graph.class_defs.items():
-        rich_style = _css_to_rich_style(props)
-        if rich_style:
-            style_map[f"class:{class_name}"] = rich_style
-        style_map[f"class:{class_name}:text"] = _css_to_rich_text_style(props) or th.label
+    # Node and subgraph keys: the border takes the stroke, the label the
+    # `color` (or the theme's label), and every cell of the shape the fill.
+    fills: dict[str, str] = {}
+    keys = [f"class:{name}" for name in graph.class_defs]
+    keys += [f"nodestyle:{nid}" for nid in graph.node_styles if nid in graph.nodes]
+    boxes = mark_subgraph_styles(canvas, graph)
+    keys += [box[0] for box in boxes]
+    for key in keys:
+        props = _node_props(graph, key)
+        style_map[key] = _stroke_style(props) or (th.subgraph if key.startswith("subgraph") else th.node)
+        text_default = th.subgraph_label if key.startswith("subgraph") else th.label
+        style_map[f"{key}:text"] = _text_style(props) or text_default
+        fill = _fill_style(props)
+        if fill:
+            fills[key] = fills[f"{key}:text"] = fill
 
-    # Add per-node inline styles
-    for nid, props in graph.node_styles.items():
-        rich_style = _css_to_rich_style(props)
-        if rich_style:
-            style_map[f"nodestyle:{nid}"] = rich_style
-        style_map[f"nodestyle:{nid}:text"] = _css_to_rich_text_style(props) or th.label
+    # A subgraph's fill also lies under the edges and text drawn inside it.
+    region_fill: dict[tuple[int, int], str] = {}
+    for key, top, left, bottom, right in reversed(boxes):  # the largest first
+        if key in fills:
+            for row in range(top, bottom + 1):
+                for col in range(left, right + 1):
+                    region_fill[(row, col)] = fills[key]
 
     # Add per-edge link styles
     default_link_props = graph.link_styles.get(-1)
     for idx, props in graph.link_styles.items():
         if idx >= 0:
-            rich_style = _css_to_rich_style(props)
+            rich_style = _stroke_style(props)
             if rich_style:
                 style_map[f"linkstyle:{idx}"] = rich_style
     # For edges not explicitly styled but with a default linkStyle
     if default_link_props:
-        default_link_style = _css_to_rich_style(default_link_props)
+        default_link_style = _stroke_style(default_link_props)
         if default_link_style:
             # Map all edge indices that aren't explicitly styled
             for i in range(len(graph.edges)):
@@ -166,31 +198,30 @@ def render_graph_rich(
         if row_idx >= len(lines):
             break
         line = lines[row_idx]
-        for start, end, ch, style_key in _cell_spans(row, len(line)):
+        for start, end, ch, style_key, column in _cell_spans(row, len(line)):
+            fg = style_map.get(style_key, "") if ch != " " else ""
+            fill = fills.get(style_key) or region_fill.get((row_idx, column), "")
             if is_solid:
                 # Solid themes: apply bg to every cell, fg to non-space cells.
                 # sectionfg: styles are foreground-only (no bg fill).
                 if style_key.startswith("sectionfg:"):
-                    fg = style_map.get(style_key, "") if ch != " " else ""
-                    style_str = fg
-                else:
                     bg = ""
-                    if style_key in ("node", "label", "bold_label", "italic_label") or style_key.startswith("nodestyle:") or style_key.startswith("class:"):
-                        bg = th.bg_node
-                    elif style_key in ("subgraph", "subgraph_label"):
-                        bg = th.bg_subgraph
-                    else:
-                        bg = th.bg_default
-                    fg = style_map.get(style_key, "") if ch != " " else ""
-                    style_str = f"{fg} {bg}".strip() if fg else bg
-                if style_str:
-                    text.stylize(style_str, pos + start, pos + end)
+                elif fill:
+                    bg = fill
+                elif style_key in ("node", "label", "bold_label", "italic_label") or style_key.startswith(("nodestyle:", "class:")):
+                    bg = th.bg_node
+                elif style_key in ("subgraph", "subgraph_label") or style_key.startswith("subgraphstyle:"):
+                    bg = th.bg_subgraph
+                else:
+                    bg = th.bg_default
             else:
-                # Text themes: only style non-space characters
-                if style_key in style_map and style_map[style_key]:
-                    if ch != " " or style_key.startswith("section:"):
-                        if style_key in style_map:
-                            text.stylize(style_map[style_key], pos + start, pos + end)
+                # Text themes: colour non-space characters, and fill what has a fill.
+                bg = fill
+                if style_key.startswith("section:"):
+                    fg = style_map.get(style_key, "")
+            style_str = f"{fg} {bg}".strip()
+            if style_str:
+                text.stylize(style_str, pos + start, pos + end)
         pos += len(line) + 1  # +1 for newline
 
     return text
@@ -260,7 +291,7 @@ def render_sequence_rich(
         if row_idx >= len(lines):
             break
         line = lines[row_idx]
-        for start, end, ch, style_key in _cell_spans(row, len(line)):
+        for start, end, ch, style_key, _ in _cell_spans(row, len(line)):
             if is_solid:
                 if style_key.startswith("sectionfg:"):
                     # Foreground-only section (timeline)

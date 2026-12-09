@@ -277,3 +277,28 @@ def test_br_tags_break_or_join_lines():
     assert "<br" not in out.lower()
     for words in ['Web app', 'Main db', 'reads rows']:
         assert words in out, words
+
+
+class TestQuotedLabelsAndSpaces:
+    def test_angle_brackets_in_a_quoted_label(self):
+        for label in ("x < y", "x > y"):
+            out = render(f'block-beta\n  a["{label}"] b c\n')
+            assert label in out
+            assert "b" in out and "c" in out
+
+    def test_link_from_a_block_with_a_spaced_label(self):
+        d = parse_block_diagram('block-beta\n  a["my label"] --> b\n')
+        assert [(link.source, link.target) for link in d.links] == [("a", "b")]
+        assert "my label" in render('block-beta\n  a["my label"] --> b\n')
+
+    def test_space_ids_are_unique(self):
+        src = "block-beta\n  columns 1\n  w\n  space\n  space\n  block:g\n    columns 2\n    space\n    xx\n  end\n  zz\n"
+
+        def walk(blocks):
+            for b in blocks:
+                yield b
+                yield from walk(b.children)
+
+        ids = [b.id for b in walk(parse_block_diagram(src).blocks) if b.is_space]
+        assert len(ids) == len(set(ids)) == 3
+        assert "xx" in render(src)

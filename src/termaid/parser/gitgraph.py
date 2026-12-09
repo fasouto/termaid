@@ -12,14 +12,22 @@ from ..model.gitgraph import Branch, Commit, GitGraph
 from ..utils import CONTROL_CHARS, DIRECTIVE
 
 
-def parse_git_graph(text: str) -> GitGraph:
-    """Parse mermaid gitGraph text into a GitGraph model."""
+def parse_git_graph(text: str, frontmatter: str = "") -> GitGraph:
+    """Parse mermaid gitGraph text into a GitGraph model.
+
+    *frontmatter* is the source's YAML frontmatter, whose ``config:``
+    may set ``mainBranchName``; a %%{init}%% directive overrides it.
+    """
     parser = _GitGraphParser(text)
+    name = _FRONTMATTER_MAIN_BRANCH.search(frontmatter)
+    if name:
+        parser.diagram.main_branch_name = name.group(1).strip().strip("\"'")
     return parser.parse()
 
 
 _CONTROL_CHARS = re.compile(rf"[\t\n\r]|{CONTROL_CHARS.pattern}")
 _DIRECTIVE = re.compile(DIRECTIVE)
+_FRONTMATTER_MAIN_BRANCH = re.compile(r"^[ \t]+mainBranchName:[ \t]*(\S.*?)[ \t]*$", re.MULTILINE)
 
 
 def _generated_id(name: object) -> str:
@@ -213,6 +221,12 @@ class _GitGraphParser:
         if not m:
             return
         merged_branch = m.group(1).strip()
+        if merged_branch not in self._branch_set:
+            self.diagram.warnings.append(f"Merge of unknown branch (ignored): {merged_branch!r}")
+            return
+        if merged_branch == self.current_branch:
+            self.diagram.warnings.append(f"Merge of a branch into itself (ignored): {merged_branch!r}")
+            return
 
         commit_id = None
         commit_type = "NORMAL"

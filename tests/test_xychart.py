@@ -133,3 +133,14 @@ class TestXYChartOutOfRangeValues:
     def test_values_that_are_not_finite_do_not_raise(self):
         for value in ("inf", "nan", "1e308", "-1e308"):
             render(f"xychart-beta\n  bar [1, {value}]\n  line [1, {value}]\n")
+
+
+class TestXYChartHugeAxis:
+    def test_tick_labels_stay_left_of_the_axis(self):
+        for exponent in (20, 400):
+            out = render(f"xychart-beta\n  x-axis [a, b]\n  y-axis 0 --> 1{'0' * exponent}\n  bar [1, 3]\n")
+            for line in out.splitlines():
+                if "│" in line or "┤" in line:
+                    axis = min(i for i in (line.find("│"), line.find("┤")) if i >= 0)
+                    assert axis == 8, line
+                    assert not any(ch in "0123456789" for ch in line[axis:]), line
