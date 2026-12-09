@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from ..graph.model import Direction, Graph, Subgraph
 from ..utils import display_width
-from .placement import loop_reach, self_loops
+from .sides import loop_reach, self_loops
 from .grid import (
     SG_BORDER_PAD,
     SG_GAP_PER_LEVEL,

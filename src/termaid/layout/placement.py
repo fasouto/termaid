@@ -5,35 +5,18 @@ heights based on label content.
 """
 from __future__ import annotations
 
-from ..graph.model import Direction, Edge, EdgeStyle, Graph, Subgraph
+from ..graph.model import Direction, Graph, Subgraph
 from ..graph.shapes import NodeShape
 from ..utils import display_width, wrap_display_text
 from .grid import (
     STRIDE,
     MAX_LABEL_WIDTH,
+    AttachDir,
     GridCoord,
     GridLayout,
     NodePlacement,
 )
-
-
-def self_loops(graph: Graph) -> dict[str, list[Edge]]:
-    """The drawn loops of each node (``A --> A``), in the order written."""
-    loops: dict[str, list[Edge]] = {}
-    for edge in graph.edges:
-        if edge.is_self_reference and not edge.source_is_subgraph and edge.style is not EdgeStyle.INVISIBLE:
-            loops.setdefault(edge.source, []).append(edge)
-    return loops
-
-
-def loop_reach(edge: Edge) -> int:
-    """How far a self-loop runs out from its box before it turns back: one
-    line cell, or room for its label written into the run with a line cell
-    on each side."""
-    if not edge.label:
-        return 2
-    return max(display_width(line) for line in edge.label.split("\n")) + 3
-
+from .sides import box_room, loop_reach, self_loops, side_ends
 
 
 def _aligned_slots(graph: Graph, layer_order: list[list[str]]) -> dict[str, int]:
@@ -230,7 +213,6 @@ def compute_sizes(
     gap: int = 4,
     max_label_width: int | None = None,
     inline_labels: bool = True,
-    min_boxes: dict[str, tuple[int, int]] | None = None,
 ) -> None:
     """Compute column widths and row heights based on node content.
 
@@ -247,9 +229,11 @@ def compute_sizes(
                 edge.label = "\n".join(
                     wrap_display_text(edge.label, max_label_width, hard_break=False)
                 )
-    busy = _boxes_with_busy_sides(graph, layout)
     loops = self_loops(graph)
     vertical = graph.direction.normalized().is_vertical
+    loop_side = AttachDir.RIGHT if vertical else AttachDir.BOTTOM
+    layout.loop_sides = {nid: loop_side for nid in loops if nid in layout.placements}
+    room = box_room(graph, layout, side_ends(graph, layout), loops)
     for nid, placement in layout.placements.items():
         node = graph.nodes[nid]
 
@@ -291,21 +275,9 @@ def compute_sizes(
             # The inner border takes a column on each side of the label.
             content_width = max(content_width, text_width + 2)
 
-        node_loops = loops.get(nid, ())
-        if node_loops and vertical:
-            # Each loop leaves and comes back on the right side, a row apart.
-            content_height = max(content_height, 2 * len(node_loops))
-        elif node_loops:
-            # The loops sit side by side under the box.
-            content_width = max(content_width, sum(loop_reach(e) + 1 for e in node_loops))
-
-        if min_boxes and nid in min_boxes:
-            content_width = max(content_width, min_boxes[nid][0])
-            content_height = max(content_height, min_boxes[nid][1])
-
-        # Ensure minimum sizes
-        content_width = max(content_width, 3)
-        content_height = max(content_height, 1, _SIDE_ROWS * (nid in busy))
+        least_width, least_height = room.get(nid, (0, 0))
+        content_width = max(content_width, least_width, 3)
+        content_height = max(content_height, least_height, 1)
 
         layout.label_sizes[nid] = (content_width, content_height)
         col = placement.grid.col
@@ -364,56 +336,6 @@ def compute_sizes(
 
     # Expand gaps to fit edge labels
     _expand_gaps_for_edge_labels(graph, layout, inline_labels)
-
-
-# Rows inside a box whose side takes more than one edge end: the old
-# default, a row above and below the one its edges meet in the middle.
-_SIDE_ROWS = 3
-
-
-def _boxes_with_busy_sides(graph: Graph, layout: GridLayout) -> set[str]:
-    """Nodes whose box needs rows beside its label for edges on one side.
-
-    Counted from the grid alone, before routing. In TD, back edges and
-    edges within a layer meet boxes on their sides, and two edge ends on
-    one side need a row each so each keeps its own arrowhead. In LR, where three or more lines leave one node or merge
-    into one trunk, the line straight through their junction steps a row
-    aside at its other end, so that the junction does not read as a
-    crossing. LR arrivals on the left need nothing: they merge before
-    their arrowhead anyway.
-    """
-    from collections import Counter
-
-    from .layers import bus_edges
-
-    busy: set[str] = set()
-    placed = [
-        (i, edge, layout.placements[edge.source], layout.placements[edge.target])
-        for i, edge in enumerate(graph.edges)
-        if edge.source in layout.placements and edge.target in layout.placements
-        and not edge.is_self_reference
-    ]
-    if graph.direction.normalized().is_horizontal:
-        fan_ins = [idxs for key, idxs in bus_edges(graph).items() if key.fan_in and len(idxs) >= 3]
-        in_fan_in = {i for idxs in fan_ins for i in idxs}
-        forward_out = Counter(edge.source for _, edge, src, tgt in placed if tgt.grid.col > src.grid.col)
-        for i, edge, src, tgt in placed:
-            if src.grid.row == tgt.grid.row and tgt.grid.col > src.grid.col:
-                if i in in_fan_in:
-                    busy.add(edge.source)
-                if forward_out[edge.source] >= 3:
-                    busy.add(edge.target)
-        return busy
-    side_ends: Counter[tuple[str, bool]] = Counter()
-    for _, edge, src, tgt in placed:
-        if tgt.grid.row < src.grid.row:
-            side_ends[(edge.target, True)] += 1
-            side_ends[(edge.source, True)] += 1
-        elif tgt.grid.row == src.grid.row:
-            side_ends[(edge.target, src.grid.col > tgt.grid.col)] += 1
-            side_ends[(edge.source, tgt.grid.col > src.grid.col)] += 1
-    busy.update(nid for (nid, _), count in side_ends.items() if count > 1)
-    return busy
 
 
 _MIN_TURN_GAP = 3

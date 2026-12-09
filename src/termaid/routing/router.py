@@ -6,25 +6,17 @@ and handles direction selection (preferred vs alternative paths).
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from enum import Enum, auto
 from bisect import bisect_left, bisect_right
 from itertools import chain
 from typing import Callable
 
 from ..graph.model import Direction, Edge, EdgeStyle, Graph
 from ..layout.grid import (
-    SG_BORDER_PAD, GridLayout, NodePlacement, SubgraphBounds, compute_layout,
+    SG_BORDER_PAD, AttachDir, GridLayout, NodePlacement, SubgraphBounds, compute_layout,
 )
-from ..layout.layers import BusKey, backward_subgraph_nodes, bus_edges, joins_own_member
-from ..layout.placement import loop_reach, self_loops
+from ..layout.layers import BusKey, bus_edges, joins_own_member
+from ..layout.sides import attach_sides, edge_flows, loop_reach, self_loops
 from .pathfinder import find_path, simplify_path
-
-
-class AttachDir(Enum):
-    TOP = auto()
-    BOTTOM = auto()
-    LEFT = auto()
-    RIGHT = auto()
 
 
 @dataclass
@@ -130,51 +122,12 @@ def _layout_and_route(
             break
         extra, layout, routed = grown, next_layout, next_routed
     lanes = _cramped_arrow_lanes(routed, layout, graph.direction.normalized().is_vertical)
-    boxes = _cramped_sides(routed, graph)
-    if lanes or boxes:
+    if lanes:
         layout = compute_layout(
-            graph, padding_x, padding_y, gap, max_label_width, extra, lanes,
-            inline_labels=inline_labels, min_boxes=boxes,
+            graph, padding_x, padding_y, gap, max_label_width, extra, lanes, inline_labels=inline_labels,
         )
         routed = route_edges(graph, layout)
     return layout, routed
-
-
-def _cramped_sides(routed: list[RoutedEdge], graph: Graph) -> dict[str, tuple[int, int]]:
-    """The boxes with a side too short to give each edge arriving there its
-    own arrowhead, with the inner width and height that side needs.
-
-    Edges that still end on one point after spreading had no room to
-    spread: each lane needs a cell of the side, and so does an edge
-    leaving from that point. Only the side edges flow into counts; back
-    edges meet a side in a lane of their own.
-    """
-    forward = AttachDir.TOP if graph.direction.normalized().is_vertical else AttachDir.LEFT
-    bus_of = {i: key for key, idxs in bus_edges(graph).items() for i in idxs}
-    ends: dict[tuple[int, int], list[RoutedEdge]] = {}
-    starts: dict[tuple[int, int], list[RoutedEdge]] = {}
-    for re in routed:
-        if len(re.draw_path) >= 2 and not re.edge.is_self_reference and not re.edge.target_is_subgraph:
-            ends.setdefault(re.draw_path[-1], []).append(re)
-            starts.setdefault(re.draw_path[0], []).append(re)
-    boxes: dict[str, tuple[int, int]] = {}
-    for point, arrivals in ends.items():
-        lanes = {bus_of.get(re.index, re.index) for re in arrivals}
-        if len(lanes) < 2 or _alike([arrivals]) or arrivals[0].end_dir is not forward:
-            continue
-        pairs = {(re.edge.source, re.edge.target) for re in arrivals}
-        leaving = [
-            d for d in starts.get(point, ())
-            if (d.edge.target, d.edge.source) not in pairs
-        ]
-        need = len(lanes) + bool(leaving)
-        target = arrivals[0].edge.target
-        width, height = boxes.get(target, (0, 0))
-        if forward is AttachDir.TOP:
-            boxes[target] = (max(width, need), height)
-        else:
-            boxes[target] = (width, max(height, need))
-    return boxes
 
 
 def _cramped_arrow_lanes(
@@ -247,12 +200,7 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
     facing_homes: list[tuple[RoutedEdge, set[str]]] = []
 
     endpoints = [_resolve_endpoints(edge, layout, sg_bounds) for edge in graph.edges]
-    backward = backward_subgraph_nodes(graph)
-    flows = [
-        _BACKWARD[direction]
-        if any(edge.source in nodes and edge.target in nodes for nodes in backward) else direction
-        for edge in graph.edges
-    ]
+    flows = edge_flows(graph)
     places = [_endpoint_places(edge, graph) for edge in graph.edges]
     lanes = _back_edge_lanes(graph, endpoints, flows, direction)
     ends = {
@@ -619,7 +567,7 @@ def _end_cells(
 ) -> list[tuple[tuple[int, int], bool]]:
     """The cells just outside an edge's preferred attachment points, each
     with whether the edge runs horizontally there."""
-    (s_dir, t_dir), _ = _determine_directions(src, tgt, direction)
+    (s_dir, t_dir), _ = attach_sides(src, tgt, direction)
     cells = []
     for placement, attach in ((src, s_dir), (tgt, t_dir)):
         c, r = _get_attach_point(placement, attach)
@@ -1386,8 +1334,6 @@ def _get_attach_point(
         return (gc.col + 1, gc.row)
 
 
-_BACKWARD = {Direction.LR: Direction.RL, Direction.TB: Direction.BT}
-
 # A run along the flow (across = its lane) or across it (along = its layer),
 # in grid units: (is_along, fixed, low, high).
 _Run = tuple[bool, int, int, int]
@@ -1505,63 +1451,6 @@ def _back_edge_lanes(
     return chosen
 
 
-def _determine_directions(
-    src: NodePlacement,
-    tgt: NodePlacement,
-    direction: Direction,
-) -> tuple[tuple[AttachDir, AttachDir], tuple[AttachDir, AttachDir]]:
-    """Determine preferred and alternative start/end attachment directions.
-
-    RL and BT name an edge inside a subgraph that runs against the flow:
-    an edge to the node straight before its source runs forward.
-    """
-    sc, sr = src.grid.col, src.grid.row
-    tc, tr = tgt.grid.col, tgt.grid.row
-    if direction is Direction.RL and tc < sc and tr == sr:
-        return (AttachDir.LEFT, AttachDir.RIGHT), (AttachDir.LEFT, AttachDir.RIGHT)
-    if direction is Direction.BT and tr < sr and tc == sc:
-        return (AttachDir.TOP, AttachDir.BOTTOM), (AttachDir.TOP, AttachDir.BOTTOM)
-
-    if direction.is_horizontal:
-        # Primary flow is left-to-right
-        if tc > sc:
-            preferred = (AttachDir.RIGHT, AttachDir.LEFT)
-        elif tc < sc:
-            # Back-edge: exit BOTTOM to separate from other back-edges entering TOP
-            preferred = (AttachDir.BOTTOM, AttachDir.BOTTOM)
-            return preferred, (AttachDir.BOTTOM, AttachDir.TOP)
-        else:
-            preferred = (AttachDir.BOTTOM, AttachDir.TOP) if tr > sr else (AttachDir.TOP, AttachDir.BOTTOM)
-
-        # Alternative uses vertical
-        if tr > sr:
-            alt = (AttachDir.BOTTOM, AttachDir.TOP)
-        elif tr < sr:
-            alt = (AttachDir.TOP, AttachDir.BOTTOM)
-        else:
-            alt = preferred
-    else:
-        # Primary flow is top-to-bottom
-        if tr > sr:
-            preferred = (AttachDir.BOTTOM, AttachDir.TOP)
-        elif tr < sr:
-            # Back-edge: exit RIGHT to separate from other back-edges entering LEFT
-            preferred = (AttachDir.RIGHT, AttachDir.RIGHT)
-            return preferred, (AttachDir.RIGHT, AttachDir.LEFT)
-        else:
-            preferred = (AttachDir.RIGHT, AttachDir.LEFT) if tc > sc else (AttachDir.LEFT, AttachDir.RIGHT)
-
-        # Alternative uses horizontal
-        if tc > sc:
-            alt = (AttachDir.RIGHT, AttachDir.LEFT)
-        elif tc < sc:
-            alt = (AttachDir.LEFT, AttachDir.RIGHT)
-        else:
-            alt = preferred
-
-    return preferred, alt
-
-
 def _route_edge(
     edge: Edge,
     src: NodePlacement,
@@ -1582,7 +1471,7 @@ def _route_edge(
     path through the fewest such cells. ``sides`` overrides the preferred
     and alternative attachments.
     """
-    preferred, alt = sides or _determine_directions(src, tgt, direction)
+    preferred, alt = sides or attach_sides(src, tgt, direction)
 
     # Try preferred path
     # Don't exclude source/target from obstacles — edges must not route
