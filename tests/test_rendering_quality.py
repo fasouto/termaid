@@ -384,10 +384,11 @@ class TestLayoutLeavesRoomForLabels:
     )
     def test_label_sits_on_an_arrow_across_the_flow(self, src, chain):
         """A subgraph laid out across a top-down flow got no room between
-        its boxes, so its labels went to the empty row above them."""
+        its boxes, so its labels went to the empty row above them. A
+        label beside its line needs a box with a row above the line."""
         from tests.conftest import edge_targets, find_box
 
-        out = render(src)
+        out = render(src, padding_y=2)
         lines = out.split("\n")
         for source, label, target in chain:
             s_top, s_bottom, _, s_right = find_box(lines, source)

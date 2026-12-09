@@ -218,8 +218,8 @@ def _main(argv: list[str] | None) -> int:
     parser.add_argument(
         "--padding-y",
         type=int,
-        default=2,
-        help="Vertical padding inside node boxes (default: 2)",
+        default=0,
+        help="Vertical padding inside node boxes (default: 0). Use 2 for taller boxes.",
     )
     parser.add_argument(
         "--arrow-style",

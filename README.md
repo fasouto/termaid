@@ -615,7 +615,7 @@ edge or message whose target hasn't arrived yet is left out until it has.
 | `--themes` | List all available color themes |
 | `--demo [TYPE]` | Render sample diagrams (`all`, `flowchart`, `sequence`, `mindmap`, etc.) |
 | `--padding-x N` | Horizontal padding inside boxes (default: 4) |
-| `--padding-y N` | Vertical padding inside boxes (default: 2) |
+| `--padding-y N` | Vertical padding inside boxes (default: 0, so a one-line box is three rows tall). Use `2` for taller boxes |
 | `--gap N` | Space between nodes (default: 4). Use `1` or `2` for compact diagrams |
 | `--arrow-style STYLE` | Arrowheads: `pointer` (default, `► ◄ ▼ ▲`), `triangle` (`▶ ◀ ▼ ▲`) or `outline` (`▷ ◁ ▽ △`). Also `arrow_style=` in `render()`, `render_rich()`, `render_styled()` and `MermaidWidget` |
 | `--arrow-styles` | List the arrowhead styles |

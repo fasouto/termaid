@@ -177,7 +177,7 @@ def _layer_order_from_grid(graph: Graph) -> list[list[str]]:
 def compute_layout(
     graph: Graph,
     padding_x: int = 4,
-    padding_y: int = 2,
+    padding_y: int = 0,
     gap: int = 4,
     max_label_width: int | None = None,
     extra_gaps: dict[int, int] | None = None,

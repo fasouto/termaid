@@ -569,7 +569,8 @@ def _step_off_four_way_splits(
                 x, y = layout.grid_to_draw_center(*cell)
                 for re in lines:
                     path = re.draw_path[::-1] if fan_in else re.draw_path
-                    if _step_aside(path, x, y, vertical):
+                    box = layout.placements.get(re.edge.source if fan_in else re.edge.target)
+                    if _step_aside(path, x, y, vertical, box):
                         re.draw_path[:] = path[::-1] if fan_in else path
                         break
 
@@ -579,15 +580,27 @@ def _is_straight(exits: set[tuple[int, int]]) -> bool:
     return (a, b) == (-c, -d)
 
 
-def _step_aside(path: list[tuple[int, int]], x: int, y: int, vertical: bool) -> bool:
+def _step_aside(
+    path: list[tuple[int, int]], x: int, y: int, vertical: bool, box: NodePlacement | None,
+) -> bool:
+    """Move the run of *path* through (x, y) one cell aside, toward a side
+    where its end still meets *box* between the box's corners."""
     for k, ((x0, y0), (x1, y1)) in enumerate(zip(path, path[1:])):
         through = (x0 == x1 == x and min(y0, y1) < y < max(y0, y1)) if vertical else (
             y0 == y1 == y and min(x0, x1) < x < max(x0, x1))
-        if through:
-            side = (x + 1, y) if vertical else (x, y + 1)
-            end = (x1 + 1, y1) if vertical else (x1, y1 + 1)
+        if not through:
+            continue
+        for step in (1, -1):
+            side = (x + step, y) if vertical else (x, y + step)
+            end = (x1 + step, y1) if vertical else (x1, y1 + step)
+            if k + 2 == len(path) and box is not None and not (
+                box.draw_x < end[0] < box.draw_x + box.draw_width - 1 if vertical
+                else box.draw_y < end[1] < box.draw_y + box.draw_height - 1
+            ):
+                continue
             path[k + 1:k + 2] = [(x, y), side, end]
             return True
+        return False
     return False
 
 
@@ -746,7 +759,9 @@ def _apply_spread(
             return None
         if departure is None:
             step = min(2, (hi - lo) // max(n - 1, 1))
-            return [int((i - (n - 1) / 2) * step) for i in range(n)]
+            # Centred on pos, or as near as the border allows.
+            first = min(max(lo, pos - ((n - 1) * step + 1) // 2), hi - (n - 1) * step)
+            return [first + i * step - pos for i in range(n)]
         k = next(k for k, lane in enumerate(order) if lane[0] is departure)
         for step in (2, 1):
             if lo <= pos - k * step and pos + (n - 1 - k) * step <= hi:

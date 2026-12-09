@@ -227,6 +227,7 @@ def compute_sizes(
                 edge.label = "\n".join(
                     wrap_display_text(edge.label, max_label_width, hard_break=False)
                 )
+    busy = _boxes_with_busy_sides(graph, layout)
     for nid, placement in layout.placements.items():
         node = graph.nodes[nid]
 
@@ -261,10 +262,13 @@ def compute_sizes(
         if node.shape == NodeShape.CYLINDER:
             # The lid's rim takes the first row inside the box.
             content_height = max(content_height, text_height + 1)
+        elif node.shape == NodeShape.DOUBLE_CIRCLE:
+            # The inner ring takes the first and last rows inside the box.
+            content_height = max(content_height, text_height + 2)
 
         # Ensure minimum sizes
         content_width = max(content_width, 3)
-        content_height = max(content_height, 1)
+        content_height = max(content_height, 1, _SIDE_ROWS * (nid in busy))
 
         layout.label_sizes[nid] = (content_width, content_height)
         col = placement.grid.col
@@ -309,6 +313,56 @@ def compute_sizes(
 
     # Expand gaps to fit edge labels
     _expand_gaps_for_edge_labels(graph, layout)
+
+
+# Rows inside a box whose side takes more than one edge end: the old
+# default, a row above and below the one its edges meet in the middle.
+_SIDE_ROWS = 3
+
+
+def _boxes_with_busy_sides(graph: Graph, layout: GridLayout) -> set[str]:
+    """Nodes whose box needs rows beside its label for edges on one side.
+
+    Counted from the grid alone, before routing. In TD, back edges and
+    edges within a layer meet boxes on their sides, and two edge ends on
+    one side need a row each so each keeps its own arrowhead. In LR, where three or more lines leave one node or merge
+    into one trunk, the line straight through their junction steps a row
+    aside at its other end, so that the junction does not read as a
+    crossing. LR arrivals on the left need nothing: they merge before
+    their arrowhead anyway.
+    """
+    from collections import Counter
+
+    from .layers import bus_edges
+
+    busy: set[str] = set()
+    placed = [
+        (i, edge, layout.placements[edge.source], layout.placements[edge.target])
+        for i, edge in enumerate(graph.edges)
+        if edge.source in layout.placements and edge.target in layout.placements
+        and not edge.is_self_reference
+    ]
+    if graph.direction.normalized().is_horizontal:
+        fan_ins = [idxs for key, idxs in bus_edges(graph).items() if key.fan_in and len(idxs) >= 3]
+        in_fan_in = {i for idxs in fan_ins for i in idxs}
+        forward_out = Counter(edge.source for _, edge, src, tgt in placed if tgt.grid.col > src.grid.col)
+        for i, edge, src, tgt in placed:
+            if src.grid.row == tgt.grid.row and tgt.grid.col > src.grid.col:
+                if i in in_fan_in:
+                    busy.add(edge.source)
+                if forward_out[edge.source] >= 3:
+                    busy.add(edge.target)
+        return busy
+    side_ends: Counter[tuple[str, bool]] = Counter()
+    for _, edge, src, tgt in placed:
+        if tgt.grid.row < src.grid.row:
+            side_ends[(edge.target, True)] += 1
+            side_ends[(edge.source, True)] += 1
+        elif tgt.grid.row == src.grid.row:
+            side_ends[(edge.target, src.grid.col > tgt.grid.col)] += 1
+            side_ends[(edge.source, tgt.grid.col > src.grid.col)] += 1
+    busy.update(nid for (nid, _), count in side_ends.items() if count > 1)
+    return busy
 
 
 _MIN_TURN_GAP = 3

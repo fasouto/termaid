@@ -28,7 +28,7 @@ def render_graph(
     graph: Graph,
     use_ascii: bool = False,
     padding_x: int = 4,
-    padding_y: int = 2,
+    padding_y: int = 0,
     rounded_edges: bool = True,
     gap: int = 4,
     inline_edge_labels: bool = False,
@@ -40,7 +40,7 @@ def render_graph(
         graph: The parsed graph model
         use_ascii: Use ASCII characters instead of Unicode
         padding_x: Horizontal padding inside node boxes
-        padding_y: Vertical padding inside node boxes
+        padding_y: Vertical padding inside node boxes (default: 0)
         rounded_edges: Use rounded corners on edge turns (╭╮╰╯ vs ┌┐└┘)
         gap: Space between nodes (default: 4)
         inline_edge_labels: Attach labels directly to their edge segments
@@ -63,7 +63,7 @@ def render_graph_canvas(
     graph: Graph,
     use_ascii: bool = False,
     padding_x: int = 4,
-    padding_y: int = 2,
+    padding_y: int = 0,
     rounded_edges: bool = True,
     gap: int = 4,
     inline_edge_labels: bool = False,

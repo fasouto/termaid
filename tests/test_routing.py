@@ -384,8 +384,9 @@ class TestFanOutKeepsEachEdgeLook:
         from termaid import render
 
         lines = render("graph TD\n  A --> B\n  A <--> C").split("\n")
-        b_col = lines[2].index("A")
-        assert lines[5][b_col] != "▲"
+        b_col = lines[1].index("A")
+        b_top = next(r for r, line in enumerate(lines) if "B" in line) - 1
+        assert lines[b_top - 1][b_col] == "▼"
 
 
 class TestUnrelatedEdgesStayApart:
