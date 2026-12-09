@@ -96,6 +96,18 @@ class TestClassNamespaces:
         assert not (left[0] <= right[2] and right[0] <= left[2] and left[1] <= right[3] and right[1] <= left[3]), out
 
 
+    def test_a_label_does_not_cover_a_frame_side(self):
+        out = render("classDiagram\n namespace Platform {\n  namespace Data {\n   class Repository\n  }\n"
+                     "  class Gateway\n }\n Gateway --> Repository : delegates to the repository\n"
+                     " Outside --> Repository : reads")
+        top, left, bottom, right = _frame(out, "Platform")
+        rows = out.split("\n")
+        for r in range(top + 1, bottom):
+            assert rows[r][left] in "│┼├┤" and rows[r][right] in "│┼├┤", out
+        assert "delegates to the repository" in out
+        assert _inside(_frame(out, "Data"), (top, left, bottom, right)), out
+
+
 _SALES = """erDiagram
  direction {d}
  subgraph Sales
@@ -131,6 +143,12 @@ class TestErSubgraphs:
         out = render(src)
         assert "joins" in out
         _frame(out, "title1"), _frame(out, "title2")
+
+    def test_a_long_title_fits_in_a_left_to_right_frame(self):
+        out = render("erDiagram\n direction LR\n subgraph s [A very long subgraph title here]\n  X\n end\n"
+                     " Y ||--|| X : r")
+        frame = _frame(out, "A very long subgraph title here")
+        assert _holds(frame, _box(out, "X ")) or _holds(frame, _box(out, " X")), out
 
     def test_direction_inside_a_subgraph_leaves_the_diagram_alone(self):
         d = parse_er_diagram("erDiagram\n  direction LR\n  subgraph S\n    direction TB\n    A\n  end")
