@@ -16,7 +16,7 @@ from .grid import (
     GridLayout,
     NodePlacement,
 )
-from .sides import box_room, loop_reach, self_loops, side_ends
+from .sides import box_room, loop_depth, loop_lane, loop_sides, self_loops, side_ends
 
 
 def _aligned_slots(graph: Graph, layer_order: list[list[str]]) -> dict[str, int]:
@@ -230,10 +230,14 @@ def compute_sizes(
                     wrap_display_text(edge.label, max_label_width, hard_break=False)
                 )
     loops = self_loops(graph)
-    vertical = graph.direction.normalized().is_vertical
-    loop_side = AttachDir.RIGHT if vertical else AttachDir.BOTTOM
-    layout.loop_sides = {nid: loop_side for nid in loops if nid in layout.placements}
-    room = box_room(graph, layout, side_ends(graph, layout), loops)
+    layout.side_ends = side_ends(graph, layout)
+    layout.loop_sides = loop_sides(graph, layout, layout.side_ends, loops)
+    for nid, side in layout.loop_sides.items():
+        if (nid, side) not in layout.side_ends:
+            # A loop on a side of its own holds the lane it runs in, as a
+            # box holds its cells, so no route passes through it.
+            layout.grid_occupied[loop_lane(layout.placements[nid], side)] = nid
+    room = box_room(graph, layout, layout.side_ends, loops)
     for nid, placement in layout.placements.items():
         node = graph.nodes[nid]
 
@@ -318,19 +322,14 @@ def compute_sizes(
         if r not in layout.row_heights:
             layout.row_heights[r] = max(gap - 1, 1)  # gap rows
 
-    # Room beside each box for its loops: the run out and back to the
-    # right in TD, two rows below in LR.
-    for nid, node_loops in loops.items():
-        p = layout.placements.get(nid)
-        if p is None:
-            continue
-        if vertical:
-            gap_col = p.grid.col + 2
-            reach = max(loop_reach(e) for e in node_loops) + 1
-            layout.col_widths[gap_col] = max(layout.col_widths.get(gap_col, 1), reach)
-        else:
-            gap_row = p.grid.row + 2
-            layout.row_heights[gap_row] = max(layout.row_heights.get(gap_row, 1), 3)
+    # Room past each box's side for its loops. A loop on a side other edges
+    # also take stays short of the middle of the lane, where they run.
+    for nid, side in layout.loop_sides.items():
+        col, row = loop_lane(layout.placements[nid], side)
+        depth = max(loop_depth(e, side) for e in loops[nid])
+        size = 2 * depth + 1 if (nid, side) in layout.side_ends else depth + 1
+        sizes, lane = (layout.col_widths, col) if side in (AttachDir.LEFT, AttachDir.RIGHT) else (layout.row_heights, row)
+        sizes[lane] = max(sizes.get(lane, 1), size)
 
     _expand_gaps_for_turns(graph, layout)
 

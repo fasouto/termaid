@@ -112,6 +112,8 @@ class GridLayout:
     layer_coords: list[int] = field(default_factory=list)
     # Width and height each node's label needs inside its border
     label_sizes: dict[str, tuple[int, int]] = field(default_factory=dict)
+    # The edge ends each side of each box takes, as (edge index, arriving)
+    side_ends: dict[tuple[str, AttachDir], list[tuple[int, bool]]] = field(default_factory=dict)
     # The side of its box each node's loops (A --> A) run out from
     loop_sides: dict[str, AttachDir] = field(default_factory=dict)
 

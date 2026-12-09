@@ -15,7 +15,7 @@ from ..layout.grid import (
     SG_BORDER_PAD, AttachDir, GridLayout, NodePlacement, SubgraphBounds, compute_layout,
 )
 from ..layout.layers import BusKey, bus_edges, joins_own_member
-from ..layout.sides import attach_sides, edge_flows, loop_reach, self_loops
+from ..layout.sides import attach_sides, edge_flows, loop_lane, loop_reach, self_loops
 from .pathfinder import find_path, simplify_path
 
 
@@ -202,7 +202,9 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
     endpoints = [_resolve_endpoints(edge, layout, sg_bounds) for edge in graph.edges]
     flows = edge_flows(graph)
     places = [_endpoint_places(edge, graph) for edge in graph.edges]
-    lanes = _back_edge_lanes(graph, endpoints, flows, direction)
+    lanes = _back_edge_lanes(graph, endpoints, flows, direction, {
+        (nid, side) for nid, side in layout.loop_sides.items() if (nid, side) not in layout.side_ends
+    })
     ends = {
         i: _end_cells(src, tgt, flows[i])
         for i, (src, tgt) in enumerate(endpoints)
@@ -225,7 +227,22 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
         for node_id in src_ids | tgt_ids:
             edges_on.setdefault(node_id, set()).add(j)
 
+    # Loops are routed first. A loop on a side no other edge needs owns its
+    # cells: every edge routed after it keeps off them.
     loops = self_loops(graph)
+    index_of = {id(edge): i for i, edge in enumerate(graph.edges)}
+    loop_edges: set[int] = set()
+    owned_loops: set[int] = set()
+    for nid, side in layout.loop_sides.items():
+        for edge in loops[nid]:
+            shared = (nid, side) in layout.side_ends
+            re = _route_self_edge(edge, layout.placements[nid], loops[nid], side, shared)
+            re.index = index_of[id(edge)]
+            routed.append(re)
+            loop_edges.add(re.index)
+            if not shared:
+                owned_loops.add(re.index)
+
     member_edges: list[int] = []
     order = _routing_order(graph, layout, buses)
     for pos, i in enumerate(order):
@@ -233,17 +250,11 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
         src, tgt = endpoints[i]
 
         # An invisible link (~~~) only places its nodes, so it draws nothing.
-        if src is None or tgt is None or edge.style is EdgeStyle.INVISIBLE:
+        if src is None or tgt is None or edge.style is EdgeStyle.INVISIBLE or i in loop_edges:
             continue
 
         if joins_own_member(graph, edge):
             member_edges.append(i)
-            continue
-
-        if edge.is_self_reference and not edge.source_is_subgraph:
-            re = _route_self_edge(edge, src, loops[edge.source], vertical)
-            re.index = i
-            routed.append(re)
             continue
 
         forbidden = _foreign_sg_cells(edge, graph, sg_regions)
@@ -252,7 +263,7 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
         related = {
             j for node_id in places[i][0] | places[i][1] for j in edges_on[node_id]
             if _related(places[i], places[j])
-        }
+        } - owned_loops
         shared, crossings, blocked = _occupancy(
             [(r, r.index in related) for r in routed],
             [ends[j] for j in order[pos + 1:] if j in ends and j not in related],
@@ -1344,6 +1355,7 @@ def _back_edge_lanes(
     endpoints: list[tuple[NodePlacement | None, NodePlacement | None]],
     flows: list[Direction],
     direction: Direction,
+    loop_sides: set[tuple[str, AttachDir]],
 ) -> dict[int, tuple[tuple[AttachDir, AttachDir], tuple[AttachDir, AttachDir]]]:
     """Attachments for the back edges that cross fewer edges in another lane.
 
@@ -1353,7 +1365,8 @@ def _back_edge_lanes(
     columns, are the others. Each lane is scored by the runs of other
     edges it crosses, with every edge drawn as it would run from the grid
     positions of its ends, and by the boxes in the way of its runs across
-    the flow. The default lane keeps ties.
+    the flow. The default lane keeps ties. A lane is not taken when it
+    would meet a box on the side that box's loops run out from.
     """
     vertical = direction.is_vertical
     far, near = (AttachDir.RIGHT, AttachDir.LEFT) if vertical else (AttachDir.BOTTOM, AttachDir.TOP)
@@ -1441,13 +1454,20 @@ def _back_edge_lanes(
 
         default = max(sx, tx) + 2
         options = [min(sx, tx) - 2] + ([tx + 2 if sx > tx else tx - 2] if sx != tx else [])
+        edge = graph.edges[i]
+
+        def sides(lane: int) -> tuple[AttachDir, AttachDir]:
+            return far if lane > sx else near, far if lane > tx else near
+
         best, best_score = default, score(default)
         for lane in options:
+            start, end = sides(lane)
+            if (edge.source, start) in loop_sides or (edge.target, end) in loop_sides:
+                continue
             if lane >= 0 and (lane_score := score(lane)) < best_score:
                 best, best_score = lane, lane_score
         if best != default:
-            side = (far if best > sx else near, far if best > tx else near)
-            chosen[i] = (side, (far, far))
+            chosen[i] = (sides(best), (far, far))
     return chosen
 
 
@@ -1568,34 +1588,33 @@ def _route_self_edge(
     edge: Edge,
     src: NodePlacement,
     node_loops: list[Edge],
-    vertical: bool,
+    side: AttachDir,
+    shared: bool,
 ) -> RoutedEdge:
     """Route a self-referencing edge (A --> A) as a loop of its own beside
-    its box, across the flow from where other edges come and go.
+    its box, on the side its node's loops take.
 
-    In TD each loop leaves the right side and comes back a row lower, the
-    loops stacked down the side. In LR each loop leaves the bottom and
-    comes back up a few columns on, the loops side by side under the box.
-    A labelled loop runs out far enough for its label to sit in its run.
+    On a left or right side each loop runs out and comes back a row lower,
+    the loops stacked down the side. On a top or bottom side each runs out
+    two rows and comes back a few columns on, the loops side by side. A
+    labelled loop runs out far enough for its label to sit in its run.
+    On a side other edges also take, the loops keep to its start.
     """
     k = next(k for k, e in enumerate(node_loops) if e is edge)
-    gc = src.grid
-    if vertical:
-        x = src.draw_x + src.draw_width - 1
+    if side in (AttachDir.LEFT, AttachDir.RIGHT):
+        x = src.draw_x + src.draw_width - 1 if side is AttachDir.RIGHT else src.draw_x
         y = src.draw_y + 1 + 2 * k
-        far = x + loop_reach(edge)
+        far = x + (loop_reach(edge) if side is AttachDir.RIGHT else -loop_reach(edge))
         draw_path = [(x, y), (far, y), (far, y + 1), (x, y + 1)]
-        side = AttachDir.RIGHT
-        occupied = {(gc.col + 1, gc.row), (gc.col + 2, gc.row)}
     else:
         spans = [loop_reach(e) + 1 for e in node_loops]
         inner = src.draw_width - 2
-        x = src.draw_x + 1 + max(0, inner - sum(spans)) // 2 + sum(spans[:k])
-        y = src.draw_y + src.draw_height - 1
+        x = src.draw_x + 1 + (0 if shared else max(0, inner - sum(spans)) // 2) + sum(spans[:k])
+        y = src.draw_y + src.draw_height - 1 if side is AttachDir.BOTTOM else src.draw_y
+        out = y + 2 if side is AttachDir.BOTTOM else y - 2
         right = x + loop_reach(edge)
-        draw_path = [(x, y), (x, y + 2), (right, y + 2), (right, y)]
-        side = AttachDir.BOTTOM
-        occupied = {(gc.col, gc.row + 1), (gc.col, gc.row + 2)}
+        draw_path = [(x, y), (x, out), (right, out), (right, y)]
+    occupied = {_get_attach_point(src, side), loop_lane(src, side)}
 
     return RoutedEdge(
         edge=edge,

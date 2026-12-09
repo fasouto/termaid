@@ -187,13 +187,63 @@ def box_room(
                 if len(leaving) >= 3:
                     need(target, _SIDE_ROWS, AttachDir.LEFT)
 
-    for nid, node_loops in loops.items():
-        side = layout.loop_sides.get(nid)
-        if side in (AttachDir.LEFT, AttachDir.RIGHT):
-            # Each loop leaves and comes back a row apart.
-            need(nid, 2 * len(node_loops), side)
-        elif side is not None:
-            need(nid, sum(loop_reach(e) + 1 for e in node_loops), side)
+    for nid, side in layout.loop_sides.items():
+        node_loops = loops[nid]
+        # Each loop leaves and comes back a row apart down a side, or its
+        # reach apart along one.
+        along = 2 * len(node_loops) if side in (AttachDir.LEFT, AttachDir.RIGHT) else sum(
+            loop_reach(e) + 1 for e in node_loops
+        )
+        others = len(ends.get((nid, side), ()))
+        if others:
+            # The loops keep to the start of a side they share, clear of
+            # the middle the other ends meet it at, a cell apart each.
+            along = 2 * along + 2 * (others - 1)
+        need(nid, along, side)
     return room
 
 
+
+
+def loop_sides(
+    graph: Graph, layout: GridLayout, ends: SideEnds, loops: dict[str, list[Edge]],
+) -> dict[str, AttachDir]:
+    """The side of its box each node's loops run out from: the first side
+    no other edge end needs, across the flow first, where the grid has a
+    lane for the loop that no other loop or edge end needs. With every
+    such side taken, the one with the fewest ends, which the loop shares."""
+    vertical = graph.direction.normalized().is_vertical
+    order = (
+        (AttachDir.RIGHT, AttachDir.LEFT, AttachDir.BOTTOM, AttachDir.TOP) if vertical
+        else (AttachDir.BOTTOM, AttachDir.TOP, AttachDir.RIGHT, AttachDir.LEFT)
+    )
+    # The lanes just past every side other edges take: a loop there would
+    # stand in their way.
+    claimed = {loop_lane(layout.placements[nid], side) for nid, side in ends}
+    sides: dict[str, AttachDir] = {}
+    for nid in loops:
+        p = layout.placements.get(nid)
+        if p is None:
+            continue
+        open_sides = [
+            side for side in order
+            if min(lane := loop_lane(p, side)) >= 0 and lane not in claimed
+        ] or [order[0]]
+        side = min(open_sides, key=lambda s: len(ends.get((nid, s), ())))
+        sides[nid] = side
+        claimed.add(loop_lane(p, side))
+    return sides
+
+
+def loop_depth(edge: Edge, side: AttachDir) -> int:
+    """How far a loop runs out from its side of the box."""
+    return loop_reach(edge) if side in (AttachDir.LEFT, AttachDir.RIGHT) else 2
+
+
+def loop_lane(p: NodePlacement, side: AttachDir) -> tuple[int, int]:
+    """The grid cell past a box's side that a loop on that side runs in."""
+    col, row = p.grid.col, p.grid.row
+    return {
+        AttachDir.RIGHT: (col + 2, row), AttachDir.LEFT: (col - 2, row),
+        AttachDir.BOTTOM: (col, row + 2), AttachDir.TOP: (col, row - 2),
+    }[side]
