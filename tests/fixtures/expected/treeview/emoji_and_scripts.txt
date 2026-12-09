@@ -1,6 +1,6 @@
  🚀 launch/                            火箭 rocket
  ├── 📦 packages/
- │   ├── 👨‍👩‍👧 family.json            ZWJ emoji
+ │   ├── 👨‍👩‍👧 family.json                ZWJ emoji
 ▶│   ├── ❤️ love.txt                   variation selector
  │   └── 🇪🇸 españa.md                  flag
  ├── file with  spaces & (parens).txt  quoted

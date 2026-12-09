@@ -7,6 +7,7 @@
 - Flowchart, state and architecture: boxes are 3 rows tall by default. `padding_y` (`--padding-y`) now defaults to 0; pass 2 for the 5-row boxes of earlier versions. A box keeps more rows where it needs them: a label of several lines, a cylinder's lid, a double circle's inner ring, or two edges arriving on one side
 - Flowchart and state: an edge label sits in its own line (`──yes──►`) by default, so it cannot be read as the label of the edge beside it. A label that has no room there goes beside its line as before. `--no-inline-edge-labels`, or `inline_edge_labels=False`, gives the earlier placement for every label
 - Flowchart and state: an edge that goes back against the flow runs on the side where it crosses fewer edges
+- A joined emoji counts as two columns, the way current terminals (iTerm2, kitty, WezTerm, Ghostty, Windows Terminal) draw it: a family such as 👨‍👩‍👧, a skin tone after a hand or a face, and the two letters of a flag. Each part was counted on its own, so a family took six columns and the border after it sat four columns off. A terminal that draws the parts side by side now shows that row too wide instead
 - Packet: an explicit `padding_y=2` now means 2; before, 2 was read as "use the packet default"
 
 ### Fixes

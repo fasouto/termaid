@@ -50,9 +50,9 @@ class TestCells:
         assert display_width("★") == 1
         assert display_width("❤️") == 2
         thumb = "\U0001F44D\U0001F3FD"
-        assert display_width(thumb) == 4 and len(clusters(thumb)) == 2
+        assert display_width(thumb) == 2 and len(clusters(thumb)) == 1
         family = "\U0001F468‍\U0001F469‍\U0001F467"
-        assert display_width(family) == 6 and len(clusters(family)) == 3
+        assert display_width(family) == 2 and len(clusters(family)) == 1
 
     def test_lone_leading_mark_keeps_a_cell(self):
         assert list(iter_cells("่ab")) == [("่", 1), ("a", 1), ("b", 1)]
@@ -249,3 +249,43 @@ class TestMaxLineWidth:
 
         monkeypatch.setattr("termaid.utils.iter_cells", walk_cells)
         assert max_line_width("┌──┐\n│ab│\n└──┘") == 4
+
+
+class TestJoinedEmoji:
+    """A joined emoji is one glyph of two columns, as current terminals draw it."""
+
+    @pytest.mark.parametrize("text", [
+        "👨‍👩‍👧",          # a family: three people and two joiners
+        "👍🏽",                        # a skin tone after a hand
+        "🧑🏿‍🚀",                # a tone and a joiner
+        "🇪🇸",                        # the two letters of a flag
+        "❤️", "1️⃣",                  # a variation selector, a keycap
+    ])
+    def test_it_takes_one_cell_pair(self, text):
+        from termaid.utils import display_width, iter_cells
+        assert display_width(text) == 2
+        assert list(iter_cells(text)) == [(text, 2)]
+
+    def test_two_flags_are_two_glyphs(self):
+        from termaid.utils import iter_cells
+        assert [width for _, width in iter_cells("🇪🇸🇫🇷")] == [2, 2]
+
+    def test_a_joiner_between_letters_joins_no_cells(self):
+        from termaid.utils import display_width
+        assert display_width("می‌خواهم") == 7      # Persian, zero-width non-joiner
+        assert display_width("क्‍ष") == 2           # Devanagari, zero-width joiner
+
+    def test_rows_with_joined_emoji_keep_their_column(self):
+        from termaid import render
+        from termaid.utils import display_width
+        lines = render(
+            "treeView-beta\n  👨‍👩‍👧 family.json ## one\n  👍🏽 ok.txt ## two\n  🇪🇸 es.md ## three\n  plain-name.txt ## four\n"
+        ).split("\n")
+        columns = {display_width(line[:line.index(word)]) for line, word in zip(lines, ["one", "two", "three", "four"])}
+        assert len(columns) == 1, lines
+
+    def test_a_box_around_a_joined_emoji_closes(self):
+        from termaid import render
+        from termaid.utils import display_width
+        lines = render("flowchart LR\n  A[👨‍👩‍👧 Family] --> B\n").split("\n")
+        assert len({display_width(line[:line.index("├") + 1] if "├" in line else line[:line.index("┐") + 1] if "┐" in line else line[:line.index("┘") + 1]) for line in lines}) == 1, lines

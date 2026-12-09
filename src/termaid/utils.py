@@ -131,8 +131,35 @@ def _is_wide(ch: str) -> bool:
     return unicodedata.east_asian_width(ch) in ("F", "W")
 
 
+_ZWJ = "\u200d"
+
+
+def _is_skin_tone(ch: str) -> bool:
+    return 0x1F3FB <= ord(ch) <= 0x1F3FF
+
+
+def _is_flag_letter(ch: str) -> bool:
+    return 0x1F1E6 <= ord(ch) <= 0x1F1FF
+
+
+def _joins_emoji(cluster: str, ch: str) -> bool:
+    """Whether *ch* is drawn as part of the emoji *cluster* holds.
+
+    Current terminals draw a joined emoji as one glyph of two columns: a
+    family (people joined by zero-width joiners), a skin tone after a
+    hand or a face, and the two letters of a flag. Only an emoji takes
+    part: the joiner between two Persian or Indic letters joins nothing
+    here, and each letter keeps its own cell.
+    """
+    if _is_flag_letter(ch):
+        return len(cluster) == 1 and _is_flag_letter(cluster)
+    if not _is_wide(cluster[0]):
+        return False
+    return _is_skin_tone(ch) or cluster.endswith(_ZWJ)
+
+
 def _cluster_width(cluster: str) -> int:
-    if _is_wide(cluster[0]) or _EMOJI_PRESENTATION in cluster:
+    if _is_wide(cluster[0]) or _EMOJI_PRESENTATION in cluster or _is_flag_letter(cluster[0]) and len(cluster) > 1:
         return 2
     return 1
 
@@ -159,7 +186,7 @@ def iter_cells(text: str) -> Iterator[tuple[str, int]]:
         if not cluster and _is_invisible_format(ch):
             lead += ch
             continue
-        if cluster and _is_zero_width(ch):
+        if cluster and (_is_zero_width(ch) or _joins_emoji(cluster, ch)):
             cluster += ch
             continue
         if cluster:
