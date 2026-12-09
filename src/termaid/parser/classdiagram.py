@@ -6,8 +6,10 @@ import re
 from ..model.classdiagram import ClassDef, ClassDiagram, Member, Note, Relationship
 from ..utils import line_breaks
 
-# A class name: a word, or any text in backticks (`User Account`)
-_NAME = r"(\w+|`[^`]+`)"
+# A class name: words joined by single dots or dashes (A-B, X.Y), or any text
+# in backticks (`User Account`). A name takes every letter it can, so a mark
+# next to it is never cut from it (Fooo--Bar is Fooo, not Foo o--).
+_NAME = r"(\w+(?:[.-]\w+)*(?!\w|[.-]\w)|`[^`]+`)"
 
 # An optional generic after a name in a relationship or member line:
 # Foo~T~, Foo~List~int~~ (one level of nesting)
@@ -38,13 +40,14 @@ _COLON_MEMBER_RE = re.compile(r"^\s*" + _NAME + _GENERIC + r"\s*:\s*(.+?)\s*$")
 # Relationship regex
 # Left markers: <|, (), <, *, o  (longest first; () is a lollipop interface)
 # Line types: --, ..
-# Right markers: |>, (), >, *, o  (longest first)
+# Right markers: |>, (), >, *, o  (longest first; an o followed by a letter
+# starts the target's name: Boo--oBar links Boo to oBar)
 _REL_RE = re.compile(
     r'^\s*' + _NAME + _GENERIC + _STYLE_CLASS + r'\s*'  # source
     r'(?:"([^"]*)"\s*)?'                     # optional source cardinality, with the blanks after it
     r'((?:<\||\(\)|[<*o])?)'                 # left marker
     r'(--|\.\.)'                           # line style
-    r'((?:\|>|\(\)|[>*o])?)'                 # right marker
+    r'((?:\|>|\(\)|[>*]|o(?!\w))?)'          # right marker
     r'\s*(?:"([^"]*)"\s*)?'                  # optional target cardinality, with the blanks after it
     + _NAME + _GENERIC + _STYLE_CLASS +      # target
     r'(?:\s*:\s*(.+?))?\s*$'                 # optional label
