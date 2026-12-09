@@ -233,8 +233,9 @@ class TestBoxesFitTheirLabels:
             "flowchart TD\n  A[Take payment] --> B[Ship it]", "Take payment", "Ship it",
         )
         assert short[3] - short[2] < wide[3] - wide[2]
-        # Centred under the wide box, so the edge between them stays straight.
-        assert short[2] + short[3] == wide[2] + wide[3]
+        # Centred under the wide box, to the half cell an odd difference in
+        # width leaves, so the edge between them stays straight.
+        assert abs((short[2] + short[3]) - (wide[2] + wide[3])) <= 1
         leaves = lines[wide[1]].index("┬")
         assert lines[short[0] - 1][leaves] == "▼"
 
