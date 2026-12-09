@@ -85,6 +85,20 @@ def render_graph_canvas(
     if graph.direction.is_reversed:
         _mirror(layout, routed, notes, vertical=graph.direction.is_vertical)
 
+    # A label with no room by its own line asks for the few columns it
+    # needs there, and the drawing is made again with them.
+    room: list[tuple[int, int]] = []
+    canvas = _draw(graph, layout, routed, notes, cs, rounded_edges, inline_edge_labels, room)
+    if room:
+        _widen(layout, routed, notes, room)
+        canvas = _draw(graph, layout, routed, notes, cs, rounded_edges, inline_edge_labels, None)
+    return canvas
+
+
+def _draw(
+    graph: Graph, layout: GridLayout, routed: list[RoutedEdge], notes: list[_NoteBox], cs: CharSet,
+    rounded_edges: bool, inline_edge_labels: bool, room: list[tuple[int, int]] | None,
+) -> Canvas:
     # Create canvas (add some margin)
     # Account for edge paths and notes that may extend beyond node
     # boundaries (e.g. back edges routed to the right/below of all nodes)
@@ -114,12 +128,41 @@ def render_graph_canvas(
         canvas, graph, layout, routed, cs,
         rounded_edges=rounded_edges,
         inline_edge_labels=inline_edge_labels,
+        room=room,
     )
 
     # 4. Draw notes (on top of everything else)
     _draw_notes(canvas, notes, cs)
 
     return canvas
+
+
+def _widen(
+    layout: GridLayout, routed: list[RoutedEdge], notes: list[_NoteBox], room: list[tuple[int, int]],
+) -> None:
+    """Insert blank columns: for each (column, count), everything from that
+    column rightward moves right by count. Lines across it grow longer, and
+    so does a subgraph box across it."""
+    cuts: dict[int, int] = {}
+    for x, k in room:
+        cuts[x] = max(cuts.get(x, 0), k)
+    # Right to left, so each column is still where it was asked for.
+    for x, k in sorted(cuts.items(), reverse=True):
+        for p in layout.placements.values():
+            if p.draw_x >= x:
+                p.draw_x += k
+        for sb in layout.subgraph_bounds:
+            if sb.x >= x:
+                sb.x += k
+            elif sb.x + sb.width > x:
+                sb.width += k
+                sb.content_width += k
+        for note in notes:
+            if note.x >= x:
+                note.x += k
+        for re in routed:
+            re.draw_path[:] = [(px + k if px >= x else px, py) for px, py in re.draw_path]
+        layout.canvas_width += k
 
 
 def layout_width(
@@ -359,11 +402,13 @@ def _draw_edges(
     canvas: Canvas, graph: Graph, layout: GridLayout, routed: list[RoutedEdge], cs: CharSet,
     rounded_edges: bool = True,
     inline_edge_labels: bool = True,
+    room: list[tuple[int, int]] | None = None,
 ) -> None:
     """Draw all edge lines, corners, arrows, and labels.
 
     Labels are drawn in a second pass so they aren't overwritten by
-    later edges' line segments.
+    later edges' line segments. Into *room* goes, for each label with no
+    place by its own line, where to insert how many columns to make one.
     """
     # Pass 1a: lines and corners
     for re in routed:
@@ -469,9 +514,12 @@ def _draw_edges(
         cells = _path_cells(re.draw_path)
         shared |= cells & seen
         seen |= cells
+    boxes = [(p.draw_x, p.draw_x + p.draw_width - 1) for p in layout.placements.values()]
     for re in routed:
         if re.label and len(re.draw_path) >= 2:
-            _draw_edge_label(canvas, re, placed_labels, inline=inline_edge_labels, shared=shared)
+            _draw_edge_label(
+                canvas, re, placed_labels, inline=inline_edge_labels, shared=shared, room=room, boxes=boxes,
+            )
 
 
 def _edge_line_chars(style: EdgeStyle, cs: CharSet) -> tuple[str, str]:
@@ -922,6 +970,8 @@ def _draw_edge_label(
     *,
     inline: bool = False,
     shared: set[tuple[int, int]] = frozenset(),
+    room: list[tuple[int, int]] | None = None,
+    boxes: list[tuple[int, int]] = (),
 ) -> None:
     """Draw an edge label on the best segment of the path.
 
@@ -929,7 +979,9 @@ def _draw_edge_label(
     so labels appear on the branch, not on a shared trunk.
     Uses collision detection to avoid overlapping previously placed labels.
     *inline* puts the label in a gap of its own line first; *shared* are
-    the cells other edges also draw on, which it must leave alone.
+    the cells other edges also draw on, which it must leave alone. A label
+    with no place by its line adds to *room* the columns that would make
+    one, clear of *boxes* (each a box's first and last column).
     """
     if not re.label:
         return
@@ -993,7 +1045,75 @@ def _draw_edge_label(
     for block in _wrappings(lines):
         if _place_against_own_line(canvas, path, preferred + remaining, block, placed_labels):
             return
+    if room is not None:
+        cut = _room_beside_line(canvas, path, preferred + remaining, lines, boxes)
+        if cut is not None:
+            room.append(cut)
     _place_on_blank_cells(canvas, path, lines, placed_labels)
+
+
+def _room_beside_line(
+    canvas: Canvas, path: list[tuple[int, int]], order: list[int], lines: list[str],
+    boxes: list[tuple[int, int]],
+) -> tuple[int, int] | None:
+    """Where to insert how many blank columns, fewest first, so that the
+    label, broken at words if need be, fits against one of its edge's runs
+    as ``_place_against_own_line`` puts it: (column, count).
+
+    The columns go in between the run and what stops the label on that
+    side, at a column no box straddles.
+    """
+    best: tuple[int, int] | None = None
+
+    def blank(rows: range, col: int) -> bool:
+        return all(canvas.get(r, col) == " " for r in rows)
+
+    def consider(need: int, have: int, lo: int, hi: int) -> None:
+        # The columns go in at the first of lo..hi that no box straddles.
+        nonlocal best
+        k = need - have
+        if k <= 0 or (best is not None and k >= best[1]):
+            return
+        x = next((x for x in range(lo, hi + 1) if not any(b0 < x <= b1 for b0, b1 in boxes)), None)
+        if x is not None:
+            best = (x, k)
+
+    for block in _wrappings(lines):
+        width, height = _block_width(block), len(block)
+        for i in order:
+            (x1, y1), (x2, y2) = path[i], path[i + 1]
+            if y1 == y2:
+                lo, hi = min(x1, x2) + 1, max(x1, x2) - 1
+                for rows in (range(y1 - height, y1), range(y1 + 1, y1 + 1 + height)):
+                    if rows.start < 0:
+                        continue
+                    col = lo
+                    while col <= hi:
+                        if not blank(rows, col):
+                            col += 1
+                            continue
+                        start, end = col, col
+                        while start > 0 and blank(rows, start - 1):
+                            start -= 1
+                        while end + 1 < canvas.width and blank(rows, end + 1):
+                            end += 1
+                        # A blank cell on each side; past the left edge counts as one.
+                        consider(width + (start > 0) + 1, end - start + 1, start, end + 1)
+                        col = end + 2
+            else:
+                lo, hi = min(y1, y2) + 1, max(y1, y2) - 1
+                for top in range(max(lo - height + 1, 0), hi + 1):
+                    rows = range(top, top + height)
+                    left = x1 - 1
+                    while left >= 0 and blank(rows, left):
+                        left -= 1
+                    consider(width + (left >= 0), x1 - 1 - left, left + 1, x1)
+                    right = x1 + 1
+                    while right < canvas.width and blank(rows, right):
+                        right += 1
+                    if right < canvas.width:
+                        consider(width + 1, right - x1 - 1, x1 + 1, right)
+    return best
 
 
 def _wrappings(lines: list[str]) -> list[list[str]]:
