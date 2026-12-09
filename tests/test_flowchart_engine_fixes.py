@@ -185,3 +185,24 @@ class TestEveryEdgeKeepsItsArrowhead:
         rows = lines_of("graph LR\nA-->E\nB-.->E\nC==>E\nD-->E")
         # A and D are alike and may share one trunk; B and C each need their own.
         assert arrowheads_into(rows, "E") >= 3, "\n".join(rows)
+
+
+class TestDuplicateEdges:
+    """Repeated unlabelled edges of one look between the same two nodes
+    draw as one line, at any count; labelled ones each keep their label."""
+
+    def test_any_count_of_plain_duplicates_draws_one_line(self):
+        for n in (2, 3, 5):
+            out = render("graph TD\n" + "A --> B\n" * n)
+            assert out == render("graph TD\nA --> B"), (n, out)
+
+    def test_duplicates_beside_another_edge_draw_as_one(self):
+        assert render("graph TD\nA-->B\nA-->B\nC-->B") == render("graph TD\nA-->B\nC-->B")
+
+    def test_labelled_duplicates_keep_every_label(self):
+        out = render("graph TD\nA -->|x| B\nA -->|y| B\nA -->|z| B")
+        assert all(label in out for label in "xyz"), out
+
+    def test_duplicates_of_different_styles_stay_apart(self):
+        out = render("graph LR\nA --> B\nA -.-> B")
+        assert "┄" in out and "─►" in out, out
