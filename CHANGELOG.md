@@ -15,6 +15,9 @@
 
 ### Fixes
 - Architecture: services, junctions and groups are placed by the sides written on their edges, so `a:R -- L:b` puts `b` right of `a` and `j:B -- T:c` puts `c` under `j`. A junction is a point the lines meet at. Services joined through a junction were laid out in one row with a line looping under the middle one
+- State: concurrent regions of a composite state (`--`) are parted by a dashed line, and one region's states are no longer placed under another's
+- Flowchart: a subgraph inside another keeps to its parent when subgraphs link in a cycle, and a box that grows over a lane no longer reaches the node or box past it. Two boxes could cross, or a node sit on a box it is not in
+- Flowchart: a subgraph's title is kept whole in more cases: in LR and RL charts, and where several lines enter one node
 - Flowchart: a subgraph's title no longer hides an edge that crosses its row. The title is written beside the line, and the box widens by what the title needs to stay whole. It is clipped with `…` only where a wider box would reach a neighbour, or the drawing is being fitted to a width
 - Flowchart: a BT chart's subgraph no longer keeps three blank rows at its bottom
 - Flowchart: labelled edges that turn into the same side of a box each keep a line of their own; the one arriving farther along turns farther out, so the lines nest. Two of them could share one vertical line
