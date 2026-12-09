@@ -256,3 +256,60 @@ class TestWideCharBoxes:
         )
         widths = {display_width(line) for line in output.split("\n") if line.strip()}
         assert len(widths) == 1
+
+
+_SYMBOLS = {"||": "1", "|o": "0..1", "o|": "0..1", "}o": "0..*", "o{": "0..*", "}|": "1..*", "|{": "1..*"}
+_WORDS = {"only one": "1", "1": "1", "zero or one": "0..1", "one or zero": "0..1",
+          "zero or more": "0..*", "zero or many": "0..*", "many(0)": "0..*", "0+": "0..*",
+          "one or more": "1..*", "one or many": "1..*", "many(1)": "1..*", "1+": "1..*"}
+
+
+class TestCardinalityGrammar:
+    """Every cardinality mark works on either side, with or without blanks."""
+
+    def test_every_symbol_on_both_sides(self):
+        for left, left_text in _SYMBOLS.items():
+            for right, right_text in _SYMBOLS.items():
+                for line, dashed in (("--", False), ("..", True)):
+                    for gap in (" ", ""):
+                        src = f"erDiagram\n  A{gap}{left}{line}{right}{gap}B : x"
+                        d = parse_er_diagram(src)
+                        assert set(d.entities) == {"A", "B"}, src
+                        (r,) = d.relationships
+                        assert (r.line_style == "dashed") == dashed, src
+                        out = render(src)
+                        assert left_text in out and right_text in out and "x" in out, src
+
+    def test_every_word_on_both_sides(self):
+        for left, left_text in _WORDS.items():
+            for right, right_text in _WORDS.items():
+                for line in ("to", "optionally to"):
+                    src = f"erDiagram\n  A {left} {line} {right} B : x"
+                    (r,) = parse_er_diagram(src).relationships
+                    assert (r.entity1, r.entity2) == ("A", "B"), src
+                    out = render(src)
+                    assert left_text in out and right_text in out, src
+
+    def test_right_side_marks_on_the_left(self):
+        out = render("erDiagram\n  A o|--|| B : x")
+        assert "0..1" in out and "B" in out
+        out = render("erDiagram\n  A |{--|| B : x")
+        assert "1..*" in out and "B" in out
+
+    def test_no_blanks_around_the_marks(self):
+        out = render("erDiagram\n  A||--o{B : x")
+        assert "A" in out and "B" in out and "0..*" in out
+
+
+class TestQuotedAndStyledEntities:
+    def test_quoted_entity_with_body(self):
+        out = render('erDiagram\n  "Customer Account" {\n    string name\n  }')
+        assert "Customer Account" in out and "string name" in out
+
+    def test_quoted_entity_with_body_and_relationship(self):
+        out = render('erDiagram\n  "Customer Account" {\n    string name\n    int id\n  }\n'
+                     '  "Customer Account" ||--o{ ORDER : places')
+        assert "string name" in out and "int id" in out and "ORDER" in out
+
+    def test_quoted_entity_alone(self):
+        assert "This ❤ Unicode" in render('erDiagram\n    "This ❤ Unicode"')
