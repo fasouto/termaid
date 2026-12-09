@@ -49,6 +49,9 @@
 - `partial=True`: a source that starts with frontmatter, a directive or a comment is read as its real diagram type
 - Claude Code hook: a line with no line break is held up to 8,192 characters, like a block, and shown as written past that
 - Treemap: a value too large to be a number is left out with a warning. It raised from `render()`
+- Class: a namespace always gets its frame, a namespace inside another is drawn inside it, and `A.B.C` is three nested namespaces. A frame was skipped when another class sat among its classes, nested frames were drawn apart, and a link lost its arrowhead where it crossed a frame
+- ER: a `subgraph` is drawn as a titled frame around its entities, nested ones inside their parent, and a relationship may name a subgraph. A `direction` inside a subgraph is ignored with a warning; it used to turn the whole diagram
+- ER: Markdown marks in a quoted name or label are dropped (`"This **is** _Markdown_"`), and an underscore inside a word such as `LINE_ITEM` is kept
 - ER: a relationship written with words (`A one or more--zero or more B : x`, `A only one to zero or more B : x`) is read, a name may hold dots and dashes (`a-b`, `c.d`), and a relationship with no `: label` is drawn without one
 - Class: a class name may hold dots and dashes (`A-B <|-- C`, `X.Y --> C`). An `o` counts as an end mark only when no letter follows it, so `Boo--oBar` links `Boo` and a class named `oBar`; it was read as an aggregation to `Bar`
 - ER: a relationship is read with every cardinality mark on either side (`o|`, `|{` and the others), with `--` or `..`, with or without blanks around it. `A||--o{B : x` and `A o|--|| B : x` drew nothing. A quoted entity name keeps its attributes, and `NAME:::class` and `subgraph` lines no longer break the diagram
