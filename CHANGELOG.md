@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- ER: a relationship is read with every cardinality mark on either side (`o|`, `|{` and the others), with `--` or `..`, with or without blanks around it. `A||--o{B : x` and `A o|--|| B : x` drew nothing. A quoted entity name keeps its attributes, and `NAME:::class` and `subgraph` lines no longer break the diagram
+- Class: a generic on either side of a relationship is read, so `Foo~T~ <|-- Bar` draws `Foo<T>` above `Bar`. It drew nothing
+- Class: a lollipop interface, `E ()-- F`, is drawn as a line ending in `○`. `class Animal:::cls` is read as the class `Animal`, with or without a body; the class was dropped
+- Class: a namespace written with a label, `namespace Auth["Authentication Service"]`, keeps its frame
+- Class and ER: two links whose ends meet at one column no longer share a stretch of line
+
 ## 0.15.0 (2026-12-04)
 
 ### Added
