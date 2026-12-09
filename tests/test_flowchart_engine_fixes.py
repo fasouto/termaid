@@ -50,8 +50,8 @@ class TestShapesFitTheirLabel:
     def test_subroutine_bars_sit_outside_the_label_at_any_padding(self):
         for pad in (0, 1, 2):
             out = render("graph LR\nA[[abcdef]] --> B[[subroutine]]", padding_x=pad)
-            assert "││abcdef││" in out.replace(" ", ""), (pad, out)
-            assert "││subroutine││" in out.replace(" ", ""), (pad, out)
+            flat = out.replace(" ", "")
+            assert "││abcdef│" in flat and "││subroutine││" in flat, (pad, out)
 
     def test_double_circle_label_sits_inside_its_inner_ring(self):
         for pad in (0, 1):

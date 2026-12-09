@@ -266,6 +266,9 @@ def compute_sizes(
         elif node.shape == NodeShape.DOUBLE_CIRCLE:
             # The inner ring takes the first and last rows inside the box.
             content_height = max(content_height, text_height + 2)
+        if node.shape in (NodeShape.SUBROUTINE, NodeShape.DOUBLE_CIRCLE):
+            # The inner border takes a column on each side of the label.
+            content_width = max(content_width, text_width + 2)
 
         # Ensure minimum sizes
         content_width = max(content_width, 3)
