@@ -33,3 +33,14 @@ class TestAsciiJunctions:
         c.draw_vertical(1, 0, 2, ":")
         c.draw_horizontal(1, 0, 2, "=")
         assert c.to_string().splitlines()[1] == "=+="
+
+
+class TestEdgeLabelBreaks:
+    def test_backslash_n_breaks_an_edge_label_like_a_node_label(self):
+        out = render("graph LR\nA -->|edge1\\nedge2| B")
+        assert "\\n" not in out
+        rows = [r for r in out.splitlines() if "edge1" in r or "edge2" in r]
+        assert len(rows) == 2, out
+
+    def test_br_and_backslash_n_draw_the_same_edge_label(self):
+        assert render("graph LR\nA -->|one\\ntwo| B") == render("graph LR\nA -->|one<br>two| B")
