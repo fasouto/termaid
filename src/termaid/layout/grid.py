@@ -40,7 +40,6 @@ STRIDE = 4  # Grid distance between node centers
 
 # Node sizing constants
 MAX_LABEL_WIDTH = 20       # Characters before wrapping
-MAX_NORMALIZED_WIDTH = 25  # Cap for per-layer column normalization
 
 # Subgraph layout constants
 SG_BORDER_PAD = 2    # Padding between content and subgraph border
@@ -102,6 +101,8 @@ class GridLayout:
     offset_y: int = 0
     # Grid coordinate of each layer along the flow axis
     layer_coords: list[int] = field(default_factory=list)
+    # Width and height each node's label needs inside its border
+    label_sizes: dict[str, tuple[int, int]] = field(default_factory=dict)
 
     def is_free(self, col: int, row: int, exclude: set[str] | None = None) -> bool:
         """Check if a grid cell is not occupied by any node's 3x3 block."""
@@ -198,9 +199,9 @@ def compute_layout(
         reverse_backward_subgraphs,
         separate_subgraph_layers,
     )
-    from .placement import place_nodes, compute_sizes, normalize_sizes
+    from .placement import place_nodes, compute_sizes
     from .subgraphs import compute_subgraph_bounds, expand_gaps_for_subgraphs, fit_titles
-    from .coordinates import compute_draw_coords, adjust_for_negative_bounds
+    from .coordinates import adjust_for_negative_bounds, compute_draw_coords, fit_boxes_to_labels
 
     layout = GridLayout()
     direction = graph.direction.normalized()
@@ -246,8 +247,6 @@ def compute_layout(
     # Step 4: Compute column widths and row heights (with word wrapping)
     compute_sizes(graph, layout, padding_x, padding_y, gap, max_label_width)
 
-    # Step 4b: Normalize sizes (per-layer, capped)
-    normalize_sizes(graph, layout)
     lane_sizes = layout.col_widths if direction.is_vertical else layout.row_heights
     for lane, size in (min_lanes or {}).items():
         lane_sizes[lane] = max(lane_sizes.get(lane, 1), size)
@@ -272,7 +271,10 @@ def compute_layout(
     # Step 8: Adjust for negative subgraph bounds
     adjust_for_negative_bounds(layout)
 
-    # Step 9: Compute canvas size
+    # Step 9: Draw each box only as large as its own label needs
+    fit_boxes_to_labels(layout)
+
+    # Step 10: Compute canvas size
     max_x = 0
     max_y = 0
     for p in layout.placements.values():

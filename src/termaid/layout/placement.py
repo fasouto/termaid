@@ -1,7 +1,7 @@
 """Node placement and sizing for the layout engine.
 
 Handles placing nodes on the grid, computing column widths and row
-heights based on label content, and normalizing sizes within layers.
+heights based on label content.
 """
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from ..utils import display_width, wrap_display_text
 from .grid import (
     STRIDE,
     MAX_LABEL_WIDTH,
-    MAX_NORMALIZED_WIDTH,
     GridCoord,
     GridLayout,
     NodePlacement,
@@ -205,38 +204,6 @@ def _can_place(layout: GridLayout, gc: GridCoord) -> bool:
     return True
 
 
-def normalize_sizes(graph: Graph, layout: GridLayout) -> None:
-    """Normalize node widths within the same layer of a TD/BT graph, capped at a maximum.
-
-    Nodes at the same flow level sit side by side in TD, so they get the same
-    width. In LR they are stacked, and each keeps the height of its own label,
-    as in Mermaid: padding every box in a column to the tallest one makes
-    the whole diagram much taller.
-    """
-    direction = graph.direction.normalized()
-    if not direction.is_vertical:
-        return
-
-    # Group placements by layer
-    layer_groups: dict[int, list[NodePlacement]] = {}
-    for nid, p in layout.placements.items():
-        # Skip junctions from normalization
-        node = graph.nodes.get(nid)
-        if node and node.shape == NodeShape.JUNCTION:
-            continue
-        layer_groups.setdefault(p.grid.row, []).append(p)  # same row = same layer
-
-    for placements in layer_groups.values():
-        if len(placements) < 2:
-            continue  # single node in layer, nothing to normalize
-
-        cols = {p.grid.col for p in placements}
-        max_w = max(layout.col_widths.get(c, 1) for c in cols)
-        target = min(max_w, MAX_NORMALIZED_WIDTH)
-        for c in cols:
-            layout.col_widths[c] = max(layout.col_widths.get(c, 1), target)
-
-
 def compute_sizes(
     graph: Graph,
     layout: GridLayout,
@@ -269,6 +236,7 @@ def compute_sizes(
             row = placement.grid.row
             layout.col_widths[col] = max(layout.col_widths.get(col, 1), 1)
             layout.row_heights[row] = max(layout.row_heights.get(row, 1), 1)
+            layout.label_sizes[nid] = (1, 1)
             continue
 
         label = node.label
@@ -298,6 +266,7 @@ def compute_sizes(
         content_width = max(content_width, 3)
         content_height = max(content_height, 1)
 
+        layout.label_sizes[nid] = (content_width, content_height)
         col = placement.grid.col
         row = placement.grid.row
 

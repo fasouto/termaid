@@ -235,6 +235,7 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
             bus.preferred.update(re.occupied_cells)
 
     routed.sort(key=lambda re: re.index)
+    _attach_to_boxes(routed, layout)
     _step_off_four_way_splits(routed, layout, vertical, bus_of)
     _fit_boxes_to_corridors(facing_homes, layout, sg_bounds, sg_regions, direction)
 
@@ -257,6 +258,33 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
     _keep_runs_off_titles(routed, layout)
 
     return routed
+
+
+def _attach_to_boxes(routed: list[RoutedEdge], layout: GridLayout) -> None:
+    """Move each end of a path from its node's grid border onto the drawn
+    box, which can be smaller than its grid cells. The end moves along the
+    path's first or last segment, so the segment only grows."""
+    for re in routed:
+        path = re.draw_path
+        if len(path) < 2:
+            continue
+        for index, node_id, is_sg, side in (
+            (0, re.edge.source, re.edge.source_is_subgraph, re.start_dir),
+            (-1, re.edge.target, re.edge.target_is_subgraph, re.end_dir),
+        ):
+            p = layout.placements.get(node_id)
+            if p is None or is_sg:
+                continue
+            x, y = path[index]
+            if side is AttachDir.LEFT:
+                x = p.draw_x
+            elif side is AttachDir.RIGHT:
+                x = p.draw_x + p.draw_width - 1
+            elif side is AttachDir.TOP:
+                y = p.draw_y
+            else:
+                y = p.draw_y + p.draw_height - 1
+            path[index] = (x, y)
 
 
 def _split_unlike_departures(routed: list[RoutedEdge], layout: GridLayout, vertical: bool) -> None:

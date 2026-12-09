@@ -22,6 +22,32 @@ def compute_draw_coords(layout: GridLayout) -> None:
         placement.draw_height = h
 
 
+# Narrowest box a label is drawn in, so a one-character label still reads
+# as a box rather than a dot between lines.
+MIN_BOX_WIDTH = 9
+
+
+def fit_boxes_to_labels(layout: GridLayout) -> None:
+    """Shrink each box to what its own label needs, centred where it was.
+
+    A box's grid cells are as wide as the widest label in its column and as
+    tall as the tallest in its row, so without this a short label sits in a
+    wide, empty box. The box keeps its centre, so straight edges stay
+    straight; each side shrinks by the same amount, so an odd difference is
+    rounded up to the next even one. Edges into a side are routed to the
+    cells' border and moved onto the box's after routing.
+    """
+    for nid, p in layout.placements.items():
+        inner_w, inner_h = layout.label_sizes.get(nid, (p.draw_width, p.draw_height))
+        width = min(p.draw_width, max(inner_w + 2, MIN_BOX_WIDTH))
+        height = min(p.draw_height, inner_h + 2)
+        width += (p.draw_width - width) % 2
+        height += (p.draw_height - height) % 2
+        p.draw_x += (p.draw_width - width) // 2
+        p.draw_y += (p.draw_height - height) // 2
+        p.draw_width, p.draw_height = width, height
+
+
 def adjust_for_negative_bounds(layout: GridLayout) -> None:
     """Shift all coordinates if subgraph bounds extend into negative space."""
     if not layout.subgraph_bounds:
