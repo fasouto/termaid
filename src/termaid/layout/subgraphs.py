@@ -269,6 +269,58 @@ def title_crossings(graph: Graph, layout: GridLayout) -> dict[str, list[int]]:
     return crossed
 
 
+def lanes_past_boxes(graph: Graph, layout: GridLayout) -> dict[int, int]:
+    """The gap lanes to widen, with the size each needs, where a box drawn
+    over the lane beside its nodes covers a node or box past that lane.
+
+    A box takes in a line of its own that runs down the middle of that
+    lane, and so reaches past the lane's middle by a border's padding for
+    each box it is in. Widening the lane moves what is past it twice as far
+    as the middle, so the lane grows by twice the cells it lacks, for its
+    neighbour to sit a blank cell clear of the box.
+    """
+    vertical = graph.direction.is_vertical
+    sizes = layout.col_widths if vertical else layout.row_heights
+
+    def across(nids: set[str]) -> list[int]:
+        return [
+            layout.placements[n].grid.col if vertical else layout.placements[n].grid.row
+            for n in nids if n in layout.placements
+        ]
+
+    def rect(x: int, y: int, w: int, h: int) -> tuple[int, int, int, int]:
+        # Cross axis first.
+        return (x, x + w - 1, y, y + h - 1) if vertical else (y, y + h - 1, x, x + w - 1)
+
+    boxes = []
+    for sb in layout.subgraph_bounds:
+        members: set[str] = set()
+        _gather_all_nodes(sb.subgraph, members)
+        boxes.append((sb.subgraph, members, across(members), rect(sb.x, sb.y, sb.width, sb.height)))
+    wanted: dict[int, int] = {}
+    for sg, members, cols, (b0, b1, f0, f1) in boxes:
+        if not cols:
+            continue
+        others = [
+            ([p.grid.col if vertical else p.grid.row], rect(p.draw_x, p.draw_y, p.draw_width, p.draw_height))
+            for nid, p in layout.placements.items() if nid not in members
+        ] + [
+            (other_cols, other_rect) for other, _, other_cols, other_rect in boxes
+            if other_cols and not _nested(sg, other)
+        ]
+        for other_cols, (o0, o1, g0, g1) in others:
+            if not (o0 <= b1 and b0 <= o1 and g0 <= f1 and f0 <= g1):
+                continue
+            if min(other_cols) > max(cols):
+                lane, short = max(cols) + 2, b1 + 2 - o0
+            elif max(other_cols) < min(cols):
+                lane, short = min(cols) - 2, o1 + 2 - b0
+            else:
+                continue
+            wanted[lane] = max(wanted.get(lane, 0), sizes.get(lane, 1) + 2 * short)
+    return wanted
+
+
 def _width_for_crossed_title(x: int, width: int, need: int, cuts: list[int]) -> int:
     """The width a box at *x*, at least *width* wide, takes for its title,
     *need* columns, to sit whole on a row that lines cross at *cuts*.

@@ -15,7 +15,7 @@ from ..layout.grid import (
     SG_BORDER_PAD, AttachDir, GridLayout, NodePlacement, SubgraphBounds, compute_layout,
 )
 from ..layout.layers import BusKey, bus_edges, joins_own_member
-from ..layout.subgraphs import grew_for_crossing, title_crossings
+from ..layout.subgraphs import grew_for_crossing, lanes_past_boxes, title_crossings
 from ..layout.sides import (
     attach_sides, edge_flows, loop_lane, loop_reach, parallel_edges, parallel_offsets, self_loops,
 )
@@ -42,6 +42,8 @@ class RoutedEdge:
 
 
 _MAX_GAP_ROUNDS = 3
+# Layouts tried at most for boxes that reach a neighbour.
+_MAX_BOX_ROUNDS = 2
 # Above this many edges a routing pass takes a noticeable share of a
 # second and another pass rarely clears a crowded route, so crowded gaps
 # are left as they are.
@@ -126,6 +128,17 @@ def _layout_and_route(
         extra, layout, routed = grown, next_layout, next_routed
     lanes = _cramped_arrow_lanes(routed, layout, graph.direction.normalized().is_vertical)
     if lanes:
+        layout = compute_layout(
+            graph, padding_x, padding_y, gap, max_label_width, extra, lanes, inline_labels=inline_labels,
+        )
+        routed = route_edges(graph, layout)
+    # A box that took in a line beside its nodes can reach a neighbour;
+    # wider lanes keep the neighbour clear, and the routes are found again.
+    for _ in range(_MAX_BOX_ROUNDS):
+        wider = lanes_past_boxes(graph, layout)
+        if not wider:
+            break
+        lanes = {lane: max(lanes.get(lane, 0), wider.get(lane, 0)) for lane in lanes.keys() | wider.keys()}
         layout = compute_layout(
             graph, padding_x, padding_y, gap, max_label_width, extra, lanes, inline_labels=inline_labels,
         )
