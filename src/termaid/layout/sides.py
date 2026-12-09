@@ -201,6 +201,14 @@ def box_room(
                 if len(leaving) >= 3:
                     need(target, _SIDE_ROWS, AttachDir.LEFT)
 
+    for idxs in parallel_edges(graph):
+        offsets = parallel_offsets(graph, idxs)
+        edge = edges[idxs[0]]
+        for nid, arriving in ((edge.source, False), (edge.target, True)):
+            side = next((s for (n, s), here in ends.items() if n == nid and (idxs[0], arriving) in here), None)
+            if side is not None:
+                need(nid, offsets[-1] - offsets[0] + 1, side)
+
     for nid, side in layout.loop_sides.items():
         node_loops = loops[nid]
         # Each loop leaves and comes back a row apart down a side, or its
@@ -261,3 +269,35 @@ def loop_lane(p: NodePlacement, side: AttachDir) -> tuple[int, int]:
         AttachDir.RIGHT: (col + 2, row), AttachDir.LEFT: (col - 2, row),
         AttachDir.BOTTOM: (col, row + 2), AttachDir.TOP: (col, row - 2),
     }[side]
+
+
+def parallel_edges(graph: Graph) -> list[list[int]]:
+    """Groups of two or more edges from one node to another, one of them
+    labelled. Each edge of a group keeps a lane of its own, so its label
+    sits by its own arrowhead."""
+    groups: dict[tuple[str, str], list[int]] = {}
+    for i, edge in enumerate(graph.edges):
+        if not (
+            edge.is_self_reference or edge.style is EdgeStyle.INVISIBLE
+            or edge.source_is_subgraph or edge.target_is_subgraph
+        ):
+            groups.setdefault((edge.source, edge.target), []).append(i)
+    return [
+        idxs for idxs in groups.values()
+        if len(idxs) > 1 and any(graph.edges[i].label for i in idxs)
+    ]
+
+
+def parallel_offsets(graph: Graph, idxs: list[int]) -> list[int]:
+    """How far across the flow each edge of a parallel group runs from the
+    middle. In LR the lanes are two rows apart, so a blank row parts each
+    label from the next lane; in TD each lane is its label's width and a
+    blank column from the next, as the label sits right of its line."""
+    vertical = graph.direction.normalized().is_vertical
+    positions = [0]
+    for i in idxs[:-1]:
+        label = graph.edges[i].label
+        width = max((display_width(line) for line in label.split("\n")), default=0) if label else 0
+        positions.append(positions[-1] + (width + 2 if vertical and width else 2))
+    middle = positions[-1] // 2
+    return [p - middle for p in positions]

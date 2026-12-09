@@ -15,7 +15,9 @@ from ..layout.grid import (
     SG_BORDER_PAD, AttachDir, GridLayout, NodePlacement, SubgraphBounds, compute_layout,
 )
 from ..layout.layers import BusKey, bus_edges, joins_own_member
-from ..layout.sides import attach_sides, edge_flows, loop_lane, loop_reach, self_loops
+from ..layout.sides import (
+    attach_sides, edge_flows, loop_lane, loop_reach, parallel_edges, parallel_offsets, self_loops,
+)
 from .pathfinder import find_path, simplify_path
 
 
@@ -311,6 +313,7 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
     # because edges diverge naturally from a shared T-junction, and
     # spreading the start creates jog segments at the border that produce
     # ┼ artifacts when the jog crosses the node border characters.
+    _parallel_lanes(routed, graph, layout, vertical)
     _spread_shared_endpoints(routed, layout, sg_bounds, bus_of)
     _split_unlike_departures(routed, layout, vertical)
     _keep_runs_off_titles(routed, layout)
@@ -781,6 +784,31 @@ def _prefer_cells(
     def cost(c: int, r: int) -> float:
         return (penalty(c, r) if penalty else 0.0) + _OFF_BUS_COST * ((c, r) not in cells)
     return cost
+
+
+def _parallel_lanes(routed: list[RoutedEdge], graph: Graph, layout: GridLayout, vertical: bool) -> None:
+    """Give each edge of a group that runs straight from one node to
+    another a lane of its own, spaced so each label keeps clear of the
+    next lane. A group that does not run straight keeps its routes."""
+    by_index = {re.index: re for re in routed}
+    for idxs in parallel_edges(graph):
+        lanes = [by_index.get(i) for i in idxs]
+        if any(re is None or len(re.grid_path) != 2 or len(re.draw_path) != 2 for re in lanes):
+            continue
+        offsets = parallel_offsets(graph, idxs)
+        a = 0 if vertical else 1
+        src, tgt = layout.placements[lanes[0].edge.source], layout.placements[lanes[0].edge.target]
+        mid = lanes[0].draw_path[0][a]
+        lo = max(p.draw_x if vertical else p.draw_y for p in (src, tgt)) + 1
+        hi = min(p.draw_x + p.draw_width if vertical else p.draw_y + p.draw_height for p in (src, tgt)) - 2
+        shift = max(0, lo - mid - offsets[0]) - max(0, mid + offsets[-1] - hi)
+        if not (lo <= mid + offsets[0] + shift and mid + offsets[-1] + shift <= hi):
+            continue
+        for re, offset in zip(lanes, offsets):
+            offset += shift
+            re.draw_path[:] = [
+                (x + offset, y) if vertical else (x, y + offset) for x, y in re.draw_path
+            ]
 
 
 def _spread_shared_endpoints(
