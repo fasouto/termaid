@@ -16,11 +16,14 @@ _GENERIC = r"(?:~((?:[^~\s]|~[^~\s]+~)+)~)?"
 # Direction line
 _DIRECTION_RE = re.compile(r"^\s*direction\s+(TB|LR|BT|RL|TD)\s*$", re.IGNORECASE)
 
+# A style class (Animal:::cls) is read and dropped
+_STYLE_CLASS = r'(?:\s*:::[\w-]+)?'
+
 # Class definition: name, generic (~T~), label (["Fast car"]), annotation,
 # then an optional opening brace for a body
 _CLASS_RE = re.compile(
-    r'^\s*class\s+' + _NAME + r'(?:\s*~(.+?)~(?=[\s\[<{]|$))?'
-    r'(?:\s*\["([^"]*)"\])?(?:\s*(<<\w+>>))?\s*(\{)?\s*$'
+    r'^\s*class\s+' + _NAME + r'(?:\s*~(.+?)~(?=[\s\[<{:]|$))?' + _STYLE_CLASS +
+    r'(?:\s*\["([^"]*)"\])?' + _STYLE_CLASS + r'(?:\s*(<<\w+>>))?\s*(\{)?\s*$'
 )
 
 # Annotation inside brace body: <<interface>>
@@ -37,13 +40,13 @@ _COLON_MEMBER_RE = re.compile(r"^\s*" + _NAME + _GENERIC + r"\s*:\s*(.+?)\s*$")
 # Line types: --, ..
 # Right markers: |>, (), >, *, o  (longest first)
 _REL_RE = re.compile(
-    r'^\s*' + _NAME + _GENERIC + r'\s*'      # source
+    r'^\s*' + _NAME + _GENERIC + _STYLE_CLASS + r'\s*'  # source
     r'(?:"([^"]*)"\s*)?'                     # optional source cardinality, with the blanks after it
     r'((?:<\||\(\)|[<*o])?)'                 # left marker
     r'(--|\.\.)'                           # line style
     r'((?:\|>|\(\)|[>*o])?)'                 # right marker
     r'\s*(?:"([^"]*)"\s*)?'                  # optional target cardinality, with the blanks after it
-    + _NAME + _GENERIC +                     # target
+    + _NAME + _GENERIC + _STYLE_CLASS +      # target
     r'(?:\s*:\s*(.+?))?\s*$'                 # optional label
 )
 
