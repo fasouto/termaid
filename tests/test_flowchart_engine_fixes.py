@@ -81,3 +81,52 @@ class TestMarkdownLabelOrder:
     def test_italic_survives_a_node_used_by_its_bare_id_first(self):
         styles = self.styles_of('graph LR\n  B --> A\n  A["`*soft* now`"]\n', "soft")
         assert any("italic" in s for s in styles), styles
+
+
+def box_rows(rows: list[str], label: str) -> tuple[int, int]:
+    """First and last row of the box whose label is *label*."""
+    mid = next(i for i, r in enumerate(rows) if f" {label} " in r)
+    col = rows[mid].rindex("│", 0, rows[mid].index(f" {label} "))
+    top = max(i for i in range(mid) if rows[i][col] in "┌╭├")
+    bottom = min(i for i in range(mid + 1, len(rows)) if col < len(rows[i]) and rows[i][col] in "└╰├")
+    return top, bottom
+
+
+class TestSelfLoops:
+    def test_a_loop_label_sits_on_the_loop_clear_of_the_box(self):
+        rows = lines_of("graph LR\nA --> B\nA -->|loop| A")
+        top, bottom = box_rows(rows, "A")
+        loop_row = next(i for i, r in enumerate(rows) if "loop" in r)
+        assert loop_row > bottom, "\n".join(rows)
+        assert "╰─loop─╯" in rows[loop_row], "\n".join(rows)
+        assert "▲" in "".join(rows), "\n".join(rows)
+
+    def test_two_loops_on_one_node_each_get_a_line_and_a_label(self):
+        for direction in ("TD", "LR"):
+            out = render(f"graph {direction}\nA-->B\nB-->|one|B\nB-->|two|B")
+            rows = out.splitlines()
+            one = next(i for i, r in enumerate(rows) if "one" in r)
+            two = next(i for i, r in enumerate(rows) if "two" in r)
+            arrow = "◄" if direction == "TD" else "▲"
+            assert out.count(arrow) == 2, out
+            if direction == "TD":
+                assert one != two, out
+            else:
+                assert rows[one].index("one") != rows[two].index("two"), out
+
+    def test_unlabelled_loops_are_drawn_once_each(self):
+        out = render("graph TD\nA-->B\nB-->B\nB-->B")
+        assert out.count("◄") == 2, out
+
+    def test_a_loop_does_not_join_the_nodes_other_edges(self):
+        rows = lines_of("graph TD\nA-->B\nB-->B\nB-->C")
+        top, bottom = box_rows(rows, "B")
+        # B's top and bottom borders keep only the arrival and departure.
+        assert "┴" not in rows[top] and rows[top].count("┬") == 0, "\n".join(rows)
+        assert rows[bottom].count("┬") == 1, "\n".join(rows)
+
+    def test_a_loop_inside_a_subgraph_stays_inside_its_box(self):
+        out = render("graph LR\nsubgraph S\nA-->|yes|A\nend\nA-->B")
+        assert "┼" not in out.split("yes")[0].splitlines()[-1], out
+        out = render("graph TD\nA-->B & C\nsubgraph S\nB-->|again|B\nend")
+        assert "again─╮ │" in out, out
