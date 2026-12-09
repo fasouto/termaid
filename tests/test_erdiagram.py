@@ -331,3 +331,50 @@ class TestQuotedAndStyledEntities:
 
     def test_end_is_a_name_outside_a_subgraph(self):
         assert set(parse_er_diagram("erDiagram\n  end ||--|| B : x").entities) == {"end", "B"}
+
+
+class TestRelationshipStatement:
+    """A relationship reads with any mix of mark and line forms, with or without a label."""
+
+    def test_label_is_optional(self):
+        out = render("erDiagram\n  A ||--|{ B")
+        assert "A" in out and "B" in out and "1..*" in out
+
+    def test_every_form_with_and_without_label(self):
+        marks = {**_SYMBOLS, **_WORDS}
+        lines = {"--": False, "..": True, "to": False, "optionally to": True}
+        for left, left_text in marks.items():
+            for line, dashed in lines.items():
+                for right, right_text in marks.items():
+                    symbols_only = left in _SYMBOLS and right in _SYMBOLS and line in ("--", "..")
+                    for gap in (" ", "") if symbols_only else (" ",):
+                        for label in ("", " : x"):
+                            src = f"erDiagram\n  A{gap}{left}{gap}{line}{gap}{right}{gap}B{label}"
+                            d = parse_er_diagram(src)
+                            assert not d.warnings, src
+                            (r,) = d.relationships
+                            assert (r.entity1, r.entity2, r.label) == ("A", "B", label[3:]), src
+                            assert (r.line_style == "dashed") == dashed, src
+                            out = render(src)
+                            assert left_text in out and right_text in out, src
+
+    def test_word_marks_next_to_a_symbol_line(self):
+        out = render("erDiagram\n  A one or more--zero or more B : x")
+        assert "1..*" in out and "0..*" in out and "x" in out
+
+    def test_names_with_dots_and_dashes(self):
+        for src in ("a-b ||--o{ c.d : x", "a-b||--o{c.d", "a-b 1 to 0+ c.d : x", "x.y.z }|..|{ q-r-s"):
+            d = parse_er_diagram("erDiagram\n  " + src)
+            assert not d.warnings, src
+            (r,) = d.relationships
+            out = render("erDiagram\n  " + src)
+            assert r.entity1 in out and r.entity2 in out, src
+        assert set(parse_er_diagram("erDiagram\n  a-b ||--o{ c.d : x").entities) == {"a-b", "c.d"}
+
+    def test_a_name_keeps_its_last_letter(self):
+        d = parse_er_diagram("erDiagram\n  foo ||--o{ boo\n  bar||--o{bo")
+        assert set(d.entities) == {"foo", "boo", "bar", "bo"}
+        assert [r.card2 for r in d.relationships] == ["o{", "o{"]
+
+    def test_a_mark_glued_to_a_name_is_not_read(self):
+        assert not parse_er_diagram("erDiagram\n  A ||--ox B : x").relationships
