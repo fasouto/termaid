@@ -108,16 +108,16 @@ def word_cells(out: str, label: str) -> set[tuple[int, int]]:
     return cells
 
 
-def line_into(out: str, label: str) -> set[tuple[int, int]]:
-    """The cells of the straight line that comes down into the box whose
-    label is *label*, from its arrowhead up."""
+def line_up_into(out: str, label: str) -> set[tuple[int, int]]:
+    """The cells of the straight line that comes up into the box whose
+    label is *label*, from its arrowhead down."""
     rows = out.splitlines()
-    top, _, left, right = box_of(rows, label)
-    col = next(c for c in range(left, right + 1) if rows[top - 1][c] == "▼")
-    cells, r = set(), top - 1
-    while r >= 0 and col < len(rows[r]) and rows[r][col] in "▼│┃┆┬┼":
+    _, bottom, left, right = box_of(rows, label)
+    col = next(c for c in range(left, right + 1) if rows[bottom + 1][c] == "▲")
+    cells, r = set(), bottom + 1
+    while r < len(rows) and col < len(rows[r]) and rows[r][col] in "▲│├┤┼":
         cells.add((r, col))
-        r -= 1
+        r += 1
     return cells
 
 
@@ -130,10 +130,16 @@ class TestALabelOnlyOnItsOwnLine:
         assert "━" in out, out
 
     def test_a_label_with_no_room_on_its_line_sits_against_it(self):
-        out = render("flowchart TD\n    n2 -->|check stock levels| n3\n    n2 ==> n4\n    n3 --- n2")
-        label, line = word_cells(out, "check stock levels"), line_into(out, "n3")
-        touching = {(r + dr, c + dc) for r, c in line for dr, dc in ((0, 1), (0, -1), (1, 0), (-1, 0))}
-        assert label & touching, out
+        out = render(
+            "flowchart BT\n"
+            '    n0[["Load config"]]\n    n1(("Validate input data"))\n    n2(["Start"])\n    n3{{"Check"}}\n'
+            "    n0 -->|check stock levels| n1\n    n0 --- n2\n    n1 -->|fail| n3\n    n3 -.-> n0"
+        )
+        line = line_up_into(out, "Validate input data")
+        touching = {(r, c + dc) for r, c in line for dc in (1, -1)}
+        # Broken at a word to fit beside the line, each row against it.
+        for word in ("check stock", "levels"):
+            assert word_cells(out, word) & touching, out
 
 
 class TestArrivalsKeepTheOrderOfTheirSources:

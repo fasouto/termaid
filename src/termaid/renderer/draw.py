@@ -11,6 +11,7 @@ Drawing order (back to front):
 """
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass
 
 from ..graph.model import ArrowType, EdgeStyle, Graph, GraphNote, Node
@@ -989,7 +990,72 @@ def _draw_edge_label(
         canvas, path, preferred + remaining, lines, placed_labels, own,
     ):
         return
+    for block in _wrappings(lines):
+        if _place_against_own_line(canvas, path, preferred + remaining, block, placed_labels):
+            return
     _place_on_blank_cells(canvas, path, lines, placed_labels)
+
+
+def _wrappings(lines: list[str]) -> list[list[str]]:
+    """The label as it is, then broken at word breaks into two and three
+    rows, each as narrow as its words allow."""
+    blocks = [lines]
+    if len(lines) != 1:
+        return blocks
+    words = lines[0].split()
+    for rows in (2, 3):
+        if len(words) < rows:
+            break
+        cuts = itertools.combinations(range(1, len(words)), rows - 1)
+        best = min(
+            ([" ".join(words[a:b]) for a, b in zip((0, *cut), (*cut, len(words)))] for cut in cuts),
+            key=_block_width,
+        )
+        blocks.append(best)
+    return blocks
+
+
+def _place_against_own_line(
+    canvas: Canvas, path: list[tuple[int, int]], order: list[int],
+    lines: list[str], placed_labels: list[tuple[int, int, int]],
+) -> bool:
+    """Place a label on blank cells that touch one of its edge's runs:
+    above or below a run across, centred, or left or right of a run down,
+    each row against the line; nearest the run's middle first. Each row
+    ends on a blank cell or its own line, so it does not read as part of a
+    box or another line."""
+    width, height = _block_width(lines), len(lines)
+    rules = _LabelRules(share_rows=True)
+    own = _path_cells(path)
+
+    def padded(line: str, left: int) -> str:
+        return " " * left + line + " " * (width - display_width(line) - left)
+
+    centred = [padded(line, (width - display_width(line)) // 2) for line in lines]
+    flush_right = [padded(line, width - display_width(line)) for line in lines]
+
+    def apart(row: int, col: int) -> bool:
+        return all(
+            canvas.get(r, c) == " " or (c, r) in own
+            for r in range(row, row + height) for c in (col - 1, col + width)
+        )
+
+    for i in order:
+        (x1, y1), (x2, y2) = path[i], path[i + 1]
+        if y1 == y2:
+            lo, hi = min(x1, x2) + 1, max(x1, x2) - 1
+            mid = (lo + hi - width + 1) // 2
+            cols = sorted(range(lo - width + 1, hi + 1), key=lambda c: abs(c - mid))
+            spots = [(row, col, centred) for col in cols for row in (y1 - height, y1 + 1)]
+        else:
+            lo, hi = min(y1, y2) + 1, max(y1, y2) - 1
+            mid = (lo + hi - height + 1) // 2
+            rows = sorted(range(lo - height + 1, hi + 1), key=lambda r: abs(r - mid))
+            spots = [spot for row in rows for spot in ((row, x1 + 1, lines), (row, x1 - width, flush_right))]
+        for row, col, block in spots:
+            if apart(row, col) and _try_place_label(canvas, row, col, block, placed_labels, rules):
+                return True
+    return False
 
 
 def _place_on_blank_cells(
