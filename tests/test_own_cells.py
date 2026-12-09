@@ -188,7 +188,7 @@ class TestATitleNeverHidesALine:
         out = render(
             "flowchart TD\nA[Client] --> B[API]\nsubgraph S1 [Backend services]\nB --> C[(DB)]\nend"
         )
-        # The title keeps its row, clipped where the line takes its room.
+        # The title keeps its row, beside the line.
         assert "Backend" in out, out
         cuts = title_row_cuts(out, "Backend")
         assert cuts and all(ch in "│┃┆" for ch in cuts), out
@@ -226,7 +226,7 @@ class TestATitleNeverHidesALine:
             "flowchart TD\nA[Client] --> B[API]\nsubgraph S1 [Backend services]\nB --> C[(DB)]\nend\n"
             "style S1 fill:#222,color:#f00"
         )
-        drawn = re.search(r"Backend\S*", render(source)).group()
+        drawn = re.search(r"Backend( services|…)?", render(source)).group()
         lines = render_styled(source)["lines"]
         texts = [c["text"] for line in lines for c in line if c["style"] == "subgraphstyle:S1:text"]
         assert texts == [drawn], lines
