@@ -155,6 +155,22 @@ class TestArrivalsKeepTheOrderOfTheirSources:
         arrows = [i for i, r in enumerate(rows) if "►" in r]
         assert len(arrows) == 2 and arrows[1] > a_row, out
 
+    @pytest.mark.parametrize("direction", ["LR", "TD"])
+    def test_labelled_arrivals_from_one_side_nest_without_sharing_a_line(self, direction):
+        out = render(
+            f"flowchart {direction}\n    A-->|yes|C\n    B-->|no|C\n    D-->|maybe|C\n    A-->B\n    B-->D"
+        )
+        rows = out.splitlines()
+        d_top, d_bottom, d_left, d_right = box_of(rows, "D")
+        c_top, _, c_left, _ = box_of(rows, "C")
+        if direction == "LR":
+            gap = [r[d_right + 1:c_left] for r in rows]
+        else:
+            gap = rows[d_bottom + 1:c_top]
+        # Each edge turns into C on its own line: no junction where two meet.
+        assert not any(ch in "┼├┤┬┴" for row in gap for ch in row), out
+        assert arrowheads_into(out, "C") == 3, out
+
 
 class TestParallelLabelledEdges:
     def test_three_labelled_edges_between_one_pair_get_three_readable_lanes(self):
