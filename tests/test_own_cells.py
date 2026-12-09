@@ -115,3 +115,19 @@ class TestArrivalsKeepTheOrderOfTheirSources:
         assert "yes" in rows[a_row] and "►" in rows[a_row], out
         arrows = [i for i, r in enumerate(rows) if "►" in r]
         assert len(arrows) == 2 and arrows[1] > a_row, out
+
+
+class TestParallelLabelledEdges:
+    def test_three_labelled_edges_between_one_pair_get_three_readable_lanes(self):
+        for direction in ("LR", "TD"):
+            out = render(f"flowchart {direction}\n    A -->|ok| B\n    A -->|error| B\n    A -->|timeout| B")
+            assert arrowheads_into(out, "B") == 3, out
+            for label in ("ok", "error", "timeout"):
+                assert label in out, out
+                # Written into its own line at most, never across another.
+                assert len(lines_cut_by(out, label)) <= 1, out
+            if direction == "LR":
+                # Each label sits in its own lane, the row of its arrowhead.
+                for label in ("ok", "error", "timeout"):
+                    row = next(r for r in out.splitlines() if label in r)
+                    assert "►" in row, out
