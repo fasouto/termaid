@@ -435,17 +435,15 @@ def lanes_past_boxes(graph: Graph, layout: GridLayout) -> dict[int, int]:
 
 
 def drawn_title_cuts(
-    layout: GridLayout, paths: list[list[tuple[int, int]]], known: dict[str, list[int]] | None,
+    layout: GridLayout, paths: list[list[tuple[int, int]]],
 ) -> dict[str, list[int]] | None:
     """The columns where *paths* cross each box's title row, before the
-    shift out of negative space, with the *known* ones of an earlier
-    drawing, when they make some box's title need another width than the
-    layout gave it; else None.
+    shift out of negative space, when they make some box's title need
+    another width than the layout gave it; else None.
 
-    The crossings are first foreseen from where lines meet the nodes, but
-    a line can meet its node from another side, a column off its middle
-    beside other lines, or cross a box it has no end in. A box made wider
-    can move a line onto its title row, so crossings once drawn are kept.
+    The crossings are foreseen from where lines meet the nodes, but a line
+    can meet its node from another side, a column off its middle beside
+    other lines, or cross a box it has no end in.
     """
     rows: dict[int, list[SubgraphBounds]] = {}
     for sb in layout.subgraph_bounds:
@@ -466,9 +464,7 @@ def drawn_title_cuts(
     for row, boxes in rows.items():
         for sb in boxes:
             x = sb.x - shift
-            cuts = sorted({c - shift for c in crossed.get(row, ()) if sb.x < c}.union(
-                (known or {}).get(sb.subgraph.id, ()),
-            ))
+            cuts = sorted(c - shift for c in crossed.get(row, ()) if sb.x < c)
             if cuts:
                 drawn[sb.subgraph.id] = cuts
             base = max(sb.content_width, display_width(sb.subgraph.label) + 4)

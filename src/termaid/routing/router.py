@@ -44,8 +44,6 @@ class RoutedEdge:
 _MAX_GAP_ROUNDS = 3
 # Layouts tried at most for boxes that reach a neighbour.
 _MAX_BOX_ROUNDS = 2
-# Layouts tried at most for titles that lines cross elsewhere than foreseen.
-_MAX_TITLE_ROUNDS = 2
 # Above this many edges a routing pass takes a noticeable share of a
 # second and another pass rarely clears a crowded route, so crowded gaps
 # are left as they are.
@@ -157,11 +155,8 @@ def _layout_and_route(
     # Boxes were made wide for their titles where lines were foreseen to
     # cross the title rows; where the routes cross elsewhere, they are made
     # again for where the lines are.
-    cuts = None
-    for _ in range(_MAX_TITLE_ROUNDS):
-        cuts = drawn_title_cuts(layout, [re.draw_path for re in routed], cuts)
-        if cuts is None:
-            break
+    cuts = drawn_title_cuts(layout, [re.draw_path for re in routed])
+    if cuts is not None:
         layout = compute_layout(
             graph, padding_x, padding_y, gap, max_label_width, extra, lanes,
             inline_labels=inline_labels, title_cuts=cuts, regions_apart=apart,
