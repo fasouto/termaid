@@ -103,3 +103,15 @@ class TestALabelOnlyOnItsOwnLine:
         assert lines_cut_by(out, "check stock levels") == [], out
         # The thick edge keeps its run across to n4.
         assert "━" in out, out
+
+
+class TestArrivalsKeepTheOrderOfTheirSources:
+    def test_lr_an_edge_from_below_arrives_below_the_straight_one(self):
+        out = render("flowchart LR\n    A-->|yes|C\n    B-->|no|C")
+        rows = out.splitlines()
+        assert "┼" not in out, out
+        a_row = next(i for i, r in enumerate(rows) if " A " in r)
+        # The straight edge keeps its slot in line with A, its label on it.
+        assert "yes" in rows[a_row] and "►" in rows[a_row], out
+        arrows = [i for i, r in enumerate(rows) if "►" in r]
+        assert len(arrows) == 2 and arrows[1] > a_row, out
