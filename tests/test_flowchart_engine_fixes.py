@@ -206,3 +206,28 @@ class TestDuplicateEdges:
     def test_duplicates_of_different_styles_stay_apart(self):
         out = render("graph LR\nA --> B\nA -.-> B")
         assert "┄" in out and "─►" in out, out
+
+
+class TestSubgraphToItsOwnMember:
+    """An edge between a subgraph and a node inside it is a short arrow
+    across the subgraph's border that runs through no box."""
+
+    def test_into_a_member(self):
+        rows = lines_of("graph TD\nsubgraph S\nA --> B\nend\nS --> A")
+        a_row = next(r for r in rows if " A " in r)
+        assert "──A──" not in a_row and "A" in a_row, "\n".join(rows)
+        top, bottom = box_rows(rows, "A")
+        # An arrowhead touches A's box from outside.
+        assert arrowheads_into(rows, "A") == 1, "\n".join(rows)
+
+    def test_out_of_a_member(self):
+        rows = lines_of("graph TD\nsubgraph S\nA --> B\nend\nB --> S")
+        assert not any("──B──" in r for r in rows), "\n".join(rows)
+        top, bottom = box_rows(rows, "B")
+        # B's edge leaves its box and ends on the subgraph's border.
+        assert "┬" in rows[bottom] or "├" in rows[top + 1] or "┤" in rows[top + 1], "\n".join(rows)
+
+    def test_a_member_edge_does_not_stretch_the_layout(self):
+        plain = render("graph TD\nsubgraph S\nA --> B\nend\nC-->S")
+        linked = render("graph TD\nsubgraph S\nA --> B\nend\nS --> A\nC-->S")
+        assert len(linked.splitlines()) == len(plain.splitlines()), linked
