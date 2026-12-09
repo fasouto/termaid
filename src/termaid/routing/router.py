@@ -15,7 +15,7 @@ from ..graph.model import Direction, Edge, EdgeStyle, Graph
 from ..layout.grid import (
     SG_BORDER_PAD, GridLayout, NodePlacement, SubgraphBounds, compute_layout,
 )
-from ..layout.layers import BusKey, backward_subgraph_nodes, bus_edges
+from ..layout.layers import BusKey, backward_subgraph_nodes, bus_edges, joins_own_member
 from ..layout.placement import loop_reach, self_loops
 from .pathfinder import find_path, simplify_path
 
@@ -278,6 +278,7 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
             edges_on.setdefault(node_id, set()).add(j)
 
     loops = self_loops(graph)
+    member_edges: list[int] = []
     order = _routing_order(graph, layout, buses)
     for pos, i in enumerate(order):
         edge = graph.edges[i]
@@ -285,6 +286,10 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
 
         # An invisible link (~~~) only places its nodes, so it draws nothing.
         if src is None or tgt is None or edge.style is EdgeStyle.INVISIBLE:
+            continue
+
+        if joins_own_member(graph, edge):
+            member_edges.append(i)
             continue
 
         if edge.is_self_reference and not edge.source_is_subgraph:
@@ -324,11 +329,19 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
     _attach_to_boxes(routed, layout)
     _step_off_four_way_splits(routed, layout, vertical, bus_of)
     _fit_boxes_to_corridors(facing_homes, layout, sg_bounds, sg_regions, direction)
+    for i in member_edges:
+        re = _route_member_edge(graph.edges[i], layout, sg_bounds, direction)
+        if re is not None:
+            re.index = i
+            routed.append(re)
+    routed.sort(key=lambda re: re.index)
 
     # Snap subgraph-endpoint edges onto the subgraph border so they
     # attach to the box, not to the inner node used for routing.
     for re in routed:
         edge = re.edge
+        if re.index in member_edges:
+            continue
         if edge.source_is_subgraph and edge.source in sg_bounds:
             _clip_endpoint_to_box(re.draw_path, sg_bounds[edge.source], from_start=True)
         if edge.target_is_subgraph and edge.target in sg_bounds:
@@ -344,6 +357,75 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
     _keep_runs_off_titles(routed, layout)
 
     return routed
+
+
+def _route_member_edge(
+    edge: Edge,
+    layout: GridLayout,
+    sg_bounds: dict[str, SubgraphBounds],
+    direction: Direction,
+) -> RoutedEdge | None:
+    """A short straight line between a subgraph's border and a node inside
+    it, on the nearest side where it crosses no other box, border or title.
+
+    It leaves the subgraph's border toward the node, or the node toward
+    the border, so the edge reads as going in or out of the subgraph.
+    """
+    into_member = edge.source_is_subgraph
+    sb = sg_bounds.get(edge.source if into_member else edge.target)
+    p = layout.placements.get(edge.target if into_member else edge.source)
+    if sb is None or p is None:
+        return None
+    cx, cy = p.draw_x + p.draw_width // 2, p.draw_y + p.draw_height // 2
+    right, bottom = sb.x + sb.width - 1, sb.y + sb.height - 1
+    # (border point, box point, side of the box), flow side first.
+    sides = [
+        ((cx, sb.y), (cx, p.draw_y), AttachDir.TOP),
+        ((sb.x, cy), (p.draw_x, cy), AttachDir.LEFT),
+        ((cx, bottom), (cx, p.draw_y + p.draw_height - 1), AttachDir.BOTTOM),
+        ((right, cy), (p.draw_x + p.draw_width - 1, cy), AttachDir.RIGHT),
+    ]
+    if not direction.is_vertical:
+        sides[0], sides[1], sides[2], sides[3] = sides[1], sides[0], sides[3], sides[2]
+    if not into_member:
+        sides = sides[2:] + sides[:2]
+    title = (sb.y + 1, sb.x + 1, sb.x + 2 + len(sb.subgraph.label))
+    boxes = [
+        (o.draw_x, o.draw_y, o.draw_x + o.draw_width - 1, o.draw_y + o.draw_height - 1)
+        for nid, o in layout.placements.items() if nid != p.node_id
+    ] + [
+        (b.x, b.y, b.x + b.width - 1, b.y + b.height - 1)
+        for b in layout.subgraph_bounds if b is not sb
+    ]
+
+    def clear(a: tuple[int, int], b: tuple[int, int]) -> bool:
+        (x0, y0), (x1, y1) = a, b
+        lo_x, hi_x, lo_y, hi_y = min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)
+        if hi_x - lo_x + hi_y - lo_y < 2:
+            return False
+        if lo_y <= title[0] <= hi_y and title[1] <= lo_x and hi_x <= title[2]:
+            return False
+        return not any(
+            lo_x <= bx1 and bx0 <= hi_x and lo_y <= by1 and by0 <= hi_y
+            for bx0, by0, bx1, by1 in boxes
+        )
+
+    open_sides = [side for side in sides if clear(side[0], side[1])]
+    if not open_sides:
+        return None
+    border, box, side = min(
+        open_sides, key=lambda s: abs(s[0][0] - s[1][0]) + abs(s[0][1] - s[1][1]),
+    )
+    away = {AttachDir.TOP: AttachDir.BOTTOM, AttachDir.BOTTOM: AttachDir.TOP,
+            AttachDir.LEFT: AttachDir.RIGHT, AttachDir.RIGHT: AttachDir.LEFT}[side]
+    path = [border, box] if into_member else [box, border]
+    return RoutedEdge(
+        edge=edge,
+        draw_path=path,
+        start_dir=away if into_member else side,
+        end_dir=side if into_member else away,
+        label=edge.label,
+    )
 
 
 def _attach_to_boxes(routed: list[RoutedEdge], layout: GridLayout) -> None:
