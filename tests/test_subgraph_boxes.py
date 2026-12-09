@@ -12,15 +12,17 @@ from tests.conftest import find_box
 
 def subgraph_box(lines: list[str], title: str) -> tuple[int, int, int, int]:
     """(top, bottom, left, right) of the subgraph box whose title row reads
-    ``│ title``. The borders are followed through the ``┼`` and tees that
-    edges leave where they cross them, and a line that joins the bottom
-    border at its corner turns ``└`` into ``┴``."""
-    pattern = re.compile(r"│ " + re.escape(title) + r"( |│|$)")
+    ``│ title``, or ``│ │ title`` where an edge crosses the row before it.
+    The borders are followed through the ``┼`` and tees that edges leave
+    where they cross them, and a line that joins the bottom border at its
+    corner turns ``└`` into ``┴``."""
+    pattern = re.compile(r"[│┆┃] " + re.escape(title) + r"( |│|$)")
     found = [(i, m.start()) for i, line in enumerate(lines) for m in [pattern.search(line)] if m]
     assert found, f"No subgraph titled {title!r}:\n" + "\n".join(lines)
-    row, left = found[0]
+    row, at = found[0]
     top = row - 1
-    assert lines[top][left] == "┌", f"{title!r} has no top-left corner:\n" + "\n".join(lines)
+    left = lines[top].rfind("┌", 0, at + 1)
+    assert left >= 0, f"{title!r} has no top-left corner:\n" + "\n".join(lines)
     right = left + 1
     while lines[top][right] != "┐":
         assert lines[top][right] in "─┬┴┼", f"{title!r} top border is broken:\n" + "\n".join(lines)
@@ -120,13 +122,15 @@ class TestTitleWiderThanContents:
         plain = render(src.replace("Payment processing service", "Pay"))
         assert len(out.split("\n")[0]) <= max(map(len, plain.split("\n"))), out
 
-    @pytest.mark.parametrize("d", ["TD", "BT"])
-    def test_node_beside_stays_outside(self, d):
+    # In TD the edge into pay crosses the title row, so the title keeps to
+    # the room right of it.
+    @pytest.mark.parametrize("d,title", [("TD", "Paymen…"), ("BT", "Payment proce…")])
+    def test_node_beside_stays_outside(self, d, title):
         src = (
             f"flowchart {d}\n  start --> pay & audit\n"
             "  subgraph A [Payment processing service]\n    pay\n  end\n"
         )
-        assert_subgraphs(render(src), {"Payment proce…": ["pay"]}, outside=["start", "audit"])
+        assert_subgraphs(render(src), {title: ["pay"]}, outside=["start", "audit"])
 
     def test_next_subgraph_stays_apart(self):
         src = (

@@ -99,9 +99,11 @@ def render_graph_canvas(
     canvas = Canvas(width, height)
 
     # 1. Draw subgraphs (background layer)
+    titles = _place_titles(layout, routed, cs)
     _draw_subgraph_borders(canvas, layout, cs)
-    _draw_subgraph_labels(canvas, layout, cs)
-    _protect_subgraphs(canvas, layout)
+    for row, col, title in titles:
+        canvas.put_text(row, col, title, style="subgraph_label")
+    _protect_subgraphs(canvas, layout, titles)
 
     # 2. Draw nodes
     _draw_nodes(canvas, graph, layout, cs)
@@ -211,30 +213,66 @@ def _draw_subgraph_borders(canvas: Canvas, layout: GridLayout, cs: CharSet) -> N
             canvas.put(r, x + w - 1, cs.sg_vertical, style="subgraph")
 
 
-def _draw_subgraph_labels(canvas: Canvas, layout: GridLayout, cs: CharSet) -> None:
-    """Draw subgraph labels (on top of everything else)."""
+_Title = tuple[int, int, str]  # row, first column, text as drawn
+
+
+def _place_titles(layout: GridLayout, routed: list[RoutedEdge], cs: CharSet) -> list[_Title]:
+    """Where each subgraph's title is drawn, on the row under its top border.
+
+    The title starts two columns in from the left border. When an edge
+    crosses the row where the title would be, the title goes on the first
+    stretch of the row, between borders and lines, that holds it whole, at
+    a blank column from each line if it can, or else on the widest stretch,
+    clipped. Every line stays visible on the title row.
+    """
+    ellipsis = "." if cs.horizontal == "-" else "…"
+    rows = {max(0, sb.y) + 1 for sb in layout.subgraph_bounds}
+    crossed: dict[int, set[int]] = {}
+    for re in routed:
+        for (x0, y0), (x1, y1) in zip(re.draw_path, re.draw_path[1:]):
+            if x0 == x1:
+                for row in rows:
+                    if min(y0, y1) <= row <= max(y0, y1):
+                        crossed.setdefault(row, set()).add(x0)
+            elif y0 in rows:
+                crossed.setdefault(y0, set()).update(range(min(x0, x1), max(x0, x1) + 1))
+
+    titles: list[_Title] = []
     for sb in layout.subgraph_bounds:
-        x, y = sb.x, sb.y
-        w, h = sb.width, sb.height
-
-        if w <= 0 or h <= 0:
+        if sb.width <= 0 or sb.height <= 0 or not sb.subgraph.label:
             continue
+        x, row = max(0, sb.x), max(0, sb.y) + 1
+        right = x + sb.width - 1
+        label = sb.subgraph.label
+        cuts = sorted(c for c in crossed.get(row, ()) if x < c < right)
+        if not cuts:
+            titles.append((row, x + 2, truncate_to_width(label, max(sb.width - 4, 1), ellipsis)))
+            continue
+        stops = list(zip([x, *cuts], [*cuts, right]))
+        need = display_width(label)
+        spaced, touching = _stretches(stops, x, right, 1), _stretches(stops, x, right, 0)
+        whole = next((s for s in [*spaced, *touching] if s[1] >= need), None)
+        if whole is not None:
+            titles.append((row, whole[0], label))
+            continue
+        col, width = max(spaced, key=lambda s: s[1])
+        if width >= 3:
+            titles.append((row, col, truncate_to_width(label, width, ellipsis)))
+    return titles
 
-        x = max(0, x)
-        y = max(0, y)
 
-        label = _subgraph_title(sb, cs)
-        if label:
-            canvas.put_text(y + 1, x + 2, label, style="subgraph_label")
-
-
-def _subgraph_title(sb, cs: CharSet | None = None) -> str:
-    """The title as drawn: clipped when its box had to stay narrower than it."""
-    ellipsis = "." if cs is not None and cs.horizontal == "-" else "…"
-    return truncate_to_width(sb.subgraph.label, max(sb.width - 4, 1), ellipsis)
+def _stretches(stops: list[tuple[int, int]], left: int, right: int, gap: int) -> list[tuple[int, int]]:
+    """The first column and width of the text each stretch of a title row
+    holds: one blank column inside a border, *gap* blank columns beside a line."""
+    spans = []
+    for a, b in stops:
+        first = a + 2 if a == left else a + 1 + gap
+        last = b - 2 if b == right else b - 1 - gap
+        spans.append((first, last - first + 1))
+    return spans
 
 
-def _protect_subgraphs(canvas: Canvas, layout: GridLayout) -> None:
+def _protect_subgraphs(canvas: Canvas, layout: GridLayout, titles: list[_Title]) -> None:
     """Protect each subgraph's border and title, so edges only join them
     and edge labels keep off them."""
     for sb in layout.subgraph_bounds:
@@ -248,8 +286,9 @@ def _protect_subgraphs(canvas: Canvas, layout: GridLayout) -> None:
         for r in range(y + 1, bottom):
             canvas.protect(r, x)
             canvas.protect(r, right)
-        for c in range(x + 2, x + 2 + display_width(_subgraph_title(sb))):
-            canvas.protect(y + 1, c)
+    for row, col, title in titles:
+        for c in range(col, col + display_width(title)):
+            canvas.protect(row, c)
 
 
 def _draw_nodes(canvas: Canvas, graph: Graph, layout: GridLayout, cs: CharSet) -> None:
