@@ -345,7 +345,9 @@ def _assign_tracks(
     gap: a run entering inside another must take an earlier track and one
     leaving inside it a later track, or it would cut through that run. A
     run entering where another leaves must take an earlier track too, or
-    the two would share the row (column) between their tracks. Returns
+    the two would share the row (column) between their tracks; that rule
+    wins over the crossing rules, since a crossing there cannot be avoided
+    but a shared stretch of line can. Returns
     {key: track_index}.
     """
     keys = sorted(intervals, key=lambda k: intervals[k])
@@ -363,7 +365,7 @@ def _assign_tracks(
                 if j != i:
                     after[i].add(j)
             for _, j in by_entry[bisect_right(entries, low):bisect_left(entries, high)]:
-                if j != i and not low < ends[j][1] < high:
+                if j != i and not low < ends[j][1] < high and ends[j][1] != ends[i][0]:
                     after[i].add(j)
             for _, j in by_leave[bisect_right(leaves, low):bisect_left(leaves, high)]:
                 if j != i and not low < ends[j][0] < high and ends[j][0] != exit_i:
