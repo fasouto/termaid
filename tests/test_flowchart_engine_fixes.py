@@ -87,7 +87,7 @@ def box_rows(rows: list[str], label: str) -> tuple[int, int]:
     """First and last row of the box whose label is *label*."""
     mid = next(i for i, r in enumerate(rows) if f" {label} " in r)
     col = rows[mid].rindex("│", 0, rows[mid].index(f" {label} "))
-    top = max(i for i in range(mid) if rows[i][col] in "┌╭├")
+    top = max(i for i in range(mid) if col < len(rows[i]) and rows[i][col] in "┌╭├")
     bottom = min(i for i in range(mid + 1, len(rows)) if col < len(rows[i]) and rows[i][col] in "└╰├")
     return top, bottom
 
@@ -151,3 +151,41 @@ class TestBoxBesideATallerShape:
         rows = lines_of("flowchart TD\nAPI --> Worker\nAPI -->|reads| DB[(Postgres)]\nWorker --> X\nWorker --> Y")
         top, bottom = box_rows(rows, "Worker")
         assert bottom - top == 2, "\n".join(rows)
+
+
+def arrowheads_into(rows: list[str], label: str, arrows: str = "▼►◄▲") -> int:
+    """Arrowheads touching the box whose label is *label*."""
+    top, bottom = box_rows(rows, label)
+    mid = next(i for i, r in enumerate(rows) if f" {label} " in r)
+    left = rows[mid].rindex("│", 0, rows[mid].index(f" {label} "))
+    right = rows[mid].index("│", rows[mid].index(f" {label} "))
+    count = 0
+    for r in range(top - 1, bottom + 2):
+        row = rows[r] if 0 <= r < len(rows) else ""
+        for c in range(left - 1, right + 2):
+            inside_cols = left <= c <= right
+            inside_rows = top <= r <= bottom
+            if inside_cols and inside_rows:
+                continue
+            if inside_cols or inside_rows:
+                if c < len(row) and row[c] in arrows:
+                    count += 1
+    return count
+
+
+class TestEveryEdgeKeepsItsArrowhead:
+    def test_labelled_edges_into_one_node_each_get_an_arrowhead(self):
+        for direction, n in (("TD", 4), ("TD", 6), ("LR", 4)):
+            names = "ABCDFG"[:n]
+            src = f"graph {direction}\n" + "\n".join(f"{x}-->|{x.lower()}|E" for x in names)
+            rows = lines_of(src)
+            assert arrowheads_into(rows, "E") == n, "\n".join(rows)
+
+    def test_edges_of_different_styles_never_share_an_arrowhead(self):
+        rows = lines_of("graph LR\nA-->E\nB-.->E\nC==>E\nD-->E")
+        # A and D are alike and may share one trunk; B and C each need their own.
+        assert arrowheads_into(rows, "E") >= 3, "\n".join(rows)
+
+    def test_labelled_edges_into_one_node_do_not_run_together(self):
+        out = render("graph TD\nA-->|a|E\nB-->|b|E\nC-->|c|E\nD-->|d|E\nF-->|f|E\nG-->|g|E")
+        assert "┬┬" not in out and "╭┬" not in out, out
