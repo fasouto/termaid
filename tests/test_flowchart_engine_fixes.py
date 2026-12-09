@@ -44,3 +44,20 @@ class TestEdgeLabelBreaks:
 
     def test_br_and_backslash_n_draw_the_same_edge_label(self):
         assert render("graph LR\nA -->|one\\ntwo| B") == render("graph LR\nA -->|one<br>two| B")
+
+
+class TestShapesFitTheirLabel:
+    def test_subroutine_bars_sit_outside_the_label_at_any_padding(self):
+        for pad in (0, 1, 2):
+            out = render("graph LR\nA[[abcdef]] --> B[[subroutine]]", padding_x=pad)
+            assert "││abcdef││" in out.replace(" ", ""), (pad, out)
+            assert "││subroutine││" in out.replace(" ", ""), (pad, out)
+
+    def test_double_circle_label_sits_inside_its_inner_ring(self):
+        for pad in (0, 1):
+            rows = render("graph LR\nA(((dbl)))", padding_x=pad).splitlines()
+            ring = rows[1]
+            label = rows[2]
+            start, end = ring.index("╭"), ring.index("╮")
+            col = label.index("dbl")
+            assert start < col and col + 3 <= end, (pad, "\n".join(rows))
