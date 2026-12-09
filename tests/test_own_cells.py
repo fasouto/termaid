@@ -3,6 +3,8 @@ something else: a loop on another edge's lane, a label on another edge's
 line, an arrival on another edge's slot."""
 from __future__ import annotations
 
+import re
+
 import pytest
 
 import termaid.routing.router as router
@@ -78,6 +80,23 @@ class TestALoopIsALoopOfItsOwn:
         out = render("graph TD\nA-->B\nB-->B\nB-->A\nB-->C")
         assert arrowheads_into(out, "B") == 2, out
         assert "┼" not in out and "┴" not in out, out
+
+    @pytest.mark.parametrize("options", [{}, {"gap": 1, "padding_x": 0, "max_label_width": 1}])
+    def test_a_loop_leaves_room_for_an_edge_into_the_next_box(self, options):
+        # Every side of n2 is taken, and its loop runs in the lane in front
+        # of n3, where n1's edge comes in after going round n2.
+        out = render(
+            "flowchart BT\n    n0 -.-> n1\n    n0 -.-> n2\n    n0 --> n3\n    n4 --- n7\n"
+            "    n2 -->|x| n9\n    n1 --> n10\n    n9 <--> n11\n    n2 --- n2\n"
+            "    n5 ---|timeout after 30s| n10\n    n11 <-->|next step5| n1\n"
+            "    n3 ==>|next step6| n7\n    n1 ---|valid| n3",
+            **options,
+        )
+        row = next(r for r in out.splitlines() if re.search(r"\bn2\b", r))
+        at = re.search(r"\bn2\b", row).start()
+        # The box keeps its sides: no line runs through it.
+        assert row[:at].rstrip()[-1] in "│├", out
+        assert row[at + 2:].lstrip()[0] in "│├┤", out
 
 
 VERTICAL = "│┃║╎┆┊┇┋╏▲▼├┤┼┬┴╭╮╰╯┌┐└┘"
