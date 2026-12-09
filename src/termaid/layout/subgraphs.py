@@ -139,7 +139,7 @@ def compute_subgraph_bounds(
     """
     title_caps = title_caps or {}
     loops = self_loops(graph)
-    crossings = title_crossings(graph, layout)
+    crossings = layout.title_cuts
 
     def _compute(sg: Subgraph) -> SubgraphBounds | None:
         # Recursively compute children first
@@ -321,6 +321,55 @@ def lanes_past_boxes(graph: Graph, layout: GridLayout) -> dict[int, int]:
     return wanted
 
 
+def drawn_title_cuts(
+    layout: GridLayout, paths: list[list[tuple[int, int]]], known: dict[str, list[int]] | None,
+) -> dict[str, list[int]] | None:
+    """The columns where *paths* cross each box's title row, before the
+    shift out of negative space, with the *known* ones of an earlier
+    drawing, when they make some box's title need another width than the
+    layout gave it; else None.
+
+    The crossings are first foreseen from where lines meet the nodes, but
+    a line can meet its node from another side, a column off its middle
+    beside other lines, or cross a box it has no end in. A box made wider
+    can move a line onto its title row, so crossings once drawn are kept.
+    """
+    rows: dict[int, list[SubgraphBounds]] = {}
+    for sb in layout.subgraph_bounds:
+        if sb.subgraph.label:
+            rows.setdefault(sb.title_row, []).append(sb)
+    crossed: dict[int, set[int]] = {}
+    for path in paths:
+        for (x0, y0), (x1, y1) in zip(path, path[1:]):
+            if x0 == x1:
+                for row in rows:
+                    if min(y0, y1) <= row <= max(y0, y1):
+                        crossed.setdefault(row, set()).add(x0)
+            elif y0 in rows:
+                crossed.setdefault(y0, set()).update(range(min(x0, x1), max(x0, x1) + 1))
+    shift = layout.offset_x
+    drawn: dict[str, list[int]] = {}
+    differs = False
+    for row, boxes in rows.items():
+        for sb in boxes:
+            x = sb.x - shift
+            cuts = sorted({c - shift for c in crossed.get(row, ()) if sb.x < c}.union(
+                (known or {}).get(sb.subgraph.id, ()),
+            ))
+            if cuts:
+                drawn[sb.subgraph.id] = cuts
+            base = max(sb.content_width, display_width(sb.subgraph.label) + 4)
+            need = display_width(sb.subgraph.label)
+            wanted = _width_for_crossed_title(x, base, need, cuts)
+            foreseen = _width_for_crossed_title(x, base, need, layout.title_cuts.get(sb.subgraph.id, []))
+            # A box narrower than its title asked for stops short of a
+            # neighbour, and stays so for any width past that.
+            capped = sb.width < foreseen and sb.width <= wanted
+            if wanted != foreseen and not capped:
+                differs = True
+    return drawn if differs else None
+
+
 def _width_for_crossed_title(x: int, width: int, need: int, cuts: list[int]) -> int:
     """The width a box at *x*, at least *width* wide, takes for its title,
     *need* columns, to sit whole on a row that lines cross at *cuts*.
@@ -328,18 +377,19 @@ def _width_for_crossed_title(x: int, width: int, need: int, cuts: list[int]) -> 
     The title fits where it fits on the drawn row: between the lines, a
     blank column inside each border and, where it can, beside each line.
     Where it fits nowhere, the box grows on the right until it fits past
-    the last line.
+    the last line, and again if that takes in another line.
     """
-    right = x + width - 1
-    cuts = sorted({c for c in cuts if x < c < right})
-    if not cuts:
-        return width
-    for a, b in zip([x, *cuts], [*cuts, right]):
-        first = a + 2 if a == x else a + 1
-        last = b - 2 if b == right else b - 1
-        if last - first + 1 >= need:
+    while True:
+        right = x + width - 1
+        inside = sorted({c for c in cuts if x < c < right})
+        if not inside:
             return width
-    return max(width, cuts[-1] + need + 4 - x)
+        for a, b in zip([x, *inside], [*inside, right]):
+            first = a + 2 if a == x else a + 1
+            last = b - 2 if b == right else b - 1
+            if last - first + 1 >= need:
+                return width
+        width = inside[-1] + need + 4 - x
 
 
 def grew_for_crossing(sb: SubgraphBounds, crossed: dict[str, list[int]]) -> bool:
@@ -361,7 +411,7 @@ def fit_titles(graph: Graph, layout: GridLayout) -> None:
     clipped when drawn. A nested box that narrows lets its parent narrow
     too, so this repeats, at most once per subgraph.
     """
-    crossed = title_crossings(graph, layout)
+    crossed = layout.title_cuts
     caps: dict[str, int] = {}
     for _ in range(len(layout.subgraph_bounds)):
         changed = False

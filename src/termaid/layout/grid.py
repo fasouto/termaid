@@ -123,6 +123,10 @@ class GridLayout:
     side_ends: dict[tuple[str, AttachDir], list[tuple[int, bool]]] = field(default_factory=dict)
     # The side of its box each node's loops (A --> A) run out from
     loop_sides: dict[str, AttachDir] = field(default_factory=dict)
+    # The columns where lines cross each subgraph's title row, by subgraph
+    # id, that the boxes were made wide enough for; before the shift out
+    # of negative space
+    title_cuts: dict[str, list[int]] = field(default_factory=dict)
 
     def is_free(self, col: int, row: int, exclude: set[str] | None = None) -> bool:
         """Check if a grid cell is not occupied by any node's 3x3 block."""
@@ -204,6 +208,7 @@ def compute_layout(
     min_lanes: dict[int, int] | None = None,
     *,
     inline_labels: bool = True,
+    title_cuts: dict[str, list[int]] | None = None,
 ) -> GridLayout:
     """Compute the grid layout for a graph.
 
@@ -211,7 +216,9 @@ def compute_layout(
     the ones crossing edges get. ``min_lanes`` sets the least size, in
     characters, of grid rows (LR) or columns (TD) across the flow.
     ``inline_labels`` leaves room for edge labels written into their lines
-    rather than beside them.
+    rather than beside them. ``title_cuts`` gives the columns where lines
+    cross each subgraph's title row, as a routed drawing showed them; by
+    default they are foreseen from the edge ends.
     """
     gap = max(gap, 1)  # minimum 1 for arrow visibility
     # Lazy imports to avoid circular references at module load time
@@ -224,7 +231,7 @@ def compute_layout(
         separate_subgraph_layers,
     )
     from .placement import place_nodes, compute_sizes
-    from .subgraphs import compute_subgraph_bounds, expand_gaps_for_subgraphs, fit_titles
+    from .subgraphs import compute_subgraph_bounds, expand_gaps_for_subgraphs, fit_titles, title_crossings
     from .coordinates import adjust_for_negative_bounds, compute_draw_coords, fit_boxes_to_labels
 
     layout = GridLayout()
@@ -287,6 +294,7 @@ def compute_layout(
     compute_draw_coords(layout)
 
     # Step 7: Compute subgraph bounds
+    layout.title_cuts = title_crossings(graph, layout) if title_cuts is None else title_cuts
     compute_subgraph_bounds(graph, layout)
 
     # Step 7b: Make room beside boxes stretched by a wide title

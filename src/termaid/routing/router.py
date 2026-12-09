@@ -15,7 +15,7 @@ from ..layout.grid import (
     SG_BORDER_PAD, AttachDir, GridLayout, NodePlacement, SubgraphBounds, compute_layout,
 )
 from ..layout.layers import BusKey, bus_edges, joins_own_member
-from ..layout.subgraphs import grew_for_crossing, lanes_past_boxes, title_crossings
+from ..layout.subgraphs import drawn_title_cuts, grew_for_crossing, lanes_past_boxes
 from ..layout.sides import (
     attach_sides, edge_flows, loop_lane, loop_reach, parallel_edges, parallel_offsets, self_loops,
 )
@@ -44,6 +44,8 @@ class RoutedEdge:
 _MAX_GAP_ROUNDS = 3
 # Layouts tried at most for boxes that reach a neighbour.
 _MAX_BOX_ROUNDS = 2
+# Layouts tried at most for titles that lines cross elsewhere than foreseen.
+_MAX_TITLE_ROUNDS = 2
 # Above this many edges a routing pass takes a noticeable share of a
 # second and another pass rarely clears a crowded route, so crowded gaps
 # are left as they are.
@@ -141,6 +143,19 @@ def _layout_and_route(
         lanes = {lane: max(lanes.get(lane, 0), wider.get(lane, 0)) for lane in lanes.keys() | wider.keys()}
         layout = compute_layout(
             graph, padding_x, padding_y, gap, max_label_width, extra, lanes, inline_labels=inline_labels,
+        )
+        routed = route_edges(graph, layout)
+    # Boxes were made wide for their titles where lines were foreseen to
+    # cross the title rows; where the routes cross elsewhere, they are made
+    # again for where the lines are.
+    cuts = None
+    for _ in range(_MAX_TITLE_ROUNDS):
+        cuts = drawn_title_cuts(layout, [re.draw_path for re in routed], cuts)
+        if cuts is None:
+            break
+        layout = compute_layout(
+            graph, padding_x, padding_y, gap, max_label_width, extra, lanes,
+            inline_labels=inline_labels, title_cuts=cuts,
         )
         routed = route_edges(graph, layout)
     return layout, routed
@@ -1226,7 +1241,7 @@ def _title_walls(
     them. A box grown for its title covers that lane, so a line with no end
     in it keeps out when it can and runs past the wider box.
     """
-    crossed = title_crossings(graph, layout)
+    crossed = layout.title_cuts
     grown: set[str] = set()
     for sb in layout.subgraph_bounds:
         if grew_for_crossing(sb, crossed):
