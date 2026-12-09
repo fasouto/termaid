@@ -131,3 +131,43 @@ class TestParallelLabelledEdges:
                 for label in ("ok", "error", "timeout"):
                     row = next(r for r in out.splitlines() if label in r)
                     assert "►" in row, out
+
+
+def title_row_cuts(out: str, title: str) -> list[str]:
+    """What the title row holds under each column where an edge crosses the
+    top border of the box whose title starts with *title*."""
+    rows = out.splitlines()
+    row = next(i for i, r in enumerate(rows) if title in r)
+    left = max(c for c in range(rows[row].index(title)) if rows[row][c] == "│")
+    top = rows[row - 1]
+    right = top.index("┐", left)
+    return [rows[row][c] for c in range(left + 1, right) if top[c] in "┼┴"]
+
+
+class TestATitleNeverHidesALine:
+    def test_td_an_edge_into_a_subgraph_stays_visible_on_its_title_row(self):
+        out = render(
+            "flowchart TD\nA[Client] --> B[API]\nsubgraph S1 [Backend services]\nB --> C[(DB)]\nend"
+        )
+        assert "Backend services" in out, out
+        cuts = title_row_cuts(out, "Backend services")
+        assert cuts and all(ch in "│┃┆" for ch in cuts), out
+
+    def test_bt_an_edge_out_of_a_subgraph_stays_visible_on_its_title_row(self):
+        out = render(
+            "flowchart BT\nn1 --> n2\nsubgraph S1 [Group title]\nn2\nend\nn2 -.-> n4"
+        )
+        assert "Group title" in out, out
+        cuts = title_row_cuts(out, "Group title")
+        assert cuts and all(ch in "│┃┆" for ch in cuts), out
+
+    def test_a_styled_title_is_styled_where_it_is_drawn(self):
+        from termaid import render_styled
+
+        source = (
+            "flowchart TD\nA[Client] --> B[API]\nsubgraph S1 [Backend services]\nB --> C[(DB)]\nend\n"
+            "style S1 fill:#222,color:#f00"
+        )
+        lines = render_styled(source)["lines"]
+        texts = [c["text"] for line in lines for c in line if c["style"] == "subgraphstyle:S1:text"]
+        assert texts == ["Backend services"], lines
