@@ -216,6 +216,59 @@ class TestDrawCoordinates:
             assert p.draw_y + p.draw_height <= layout.canvas_height + 1
 
 
+class TestBoxesFitTheirLabels:
+    """A box is as wide as its own label, not as the widest box above or
+    beside it, so a short label does not sit in a wide empty box."""
+
+    @staticmethod
+    def _draw(src: str, *labels: str) -> tuple[list[str], list[tuple[int, int, int, int]]]:
+        from termaid import render
+        from tests.conftest import find_box
+
+        lines = render(src).split("\n")
+        return lines, [find_box(lines, label) for label in labels]
+
+    def test_a_short_label_under_a_long_one_gets_a_narrower_box(self):
+        lines, (wide, short) = self._draw(
+            "flowchart TD\n  A[Take payment] --> B[Ship it]", "Take payment", "Ship it",
+        )
+        assert short[3] - short[2] < wide[3] - wide[2]
+        # Centred under the wide box, so the edge between them stays straight.
+        assert short[2] + short[3] == wide[2] + wide[3]
+        leaves = lines[wide[1]].index("┬")
+        assert lines[short[0] - 1][leaves] == "▼"
+
+    def test_a_short_label_beside_a_long_one_gets_a_narrower_box(self):
+        _, (wide, short) = self._draw(
+            "flowchart TD\n  A --> B[A rather long label] & C[Hi]", "A rather long label", "Hi",
+        )
+        assert short[3] - short[2] < wide[3] - wide[2]
+
+    def test_a_one_character_label_keeps_a_readable_box(self):
+        _, (_, tiny) = self._draw("flowchart TD\n  A[A long label here] --> B[x]", "A long label here", "x")
+        assert tiny[3] - tiny[2] + 1 >= 9
+
+    def test_lr_boxes_in_a_column_keep_their_own_width(self):
+        from tests.conftest import edge_targets
+
+        lines, (wide, short) = self._draw(
+            "flowchart LR\n  A --> B[A rather long label] & C[Hi]", "A rather long label", "Hi",
+        )
+        assert short[3] - short[2] < wide[3] - wide[2]
+        assert edge_targets(lines, "A", ["A", "A rather long label", "Hi"]) == {"A rather long label", "Hi"}
+
+    def test_an_edge_into_the_side_of_a_narrow_box_touches_it(self):
+        from tests.conftest import edge_targets
+
+        src = (
+            "flowchart TD\n  Pay[Take payment] --> Paid{Paid?}\n  Paid -->|no| Retry[Retry card]\n"
+            "  Paid -->|yes| Ship[Ship it]\n  Retry --> Pay"
+        )
+        lines, _ = self._draw(src, "Take payment")
+        labels = ["Take payment", "Paid?", "Retry card", "Ship it"]
+        assert edge_targets(lines, "Retry card", labels) == {"Take payment"}
+
+
 class TestSubgraphBounds:
     def test_subgraph_contains_nodes(self):
         """Subgraph bounds should contain all its nodes."""
