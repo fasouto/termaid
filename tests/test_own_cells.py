@@ -143,6 +143,21 @@ class TestALabelOnlyOnItsOwnLine:
         for word in ("check stock", "levels"):
             assert word_cells(out, word) & touching, out
 
+    def test_a_label_with_no_room_by_its_line_gets_room_there(self):
+        out = render("flowchart TD\n    n2 -->|check stock levels| n3\n    n2 ==> n4\n    n3 --- n2")
+        rows = out.splitlines()
+        top, _, left, right = box_of(rows, "n3")
+        col = next(c for c in range(left, right + 1) if rows[top - 1][c] == "▼")
+        line, r = set(), top - 1
+        while rows[r][col] in "▼│":
+            line.add((r, col))
+            r -= 1
+        touching = {(r, c + dc) for r, c in line for dc in (1, -1)}
+        for word in ("check", "stock", "levels"):
+            assert word_cells(out, word) & touching, out
+        # A few columns more than the 27 it took, not the label's width.
+        assert max(map(len, rows)) <= 27 + 3, out
+
 
 class TestArrivalsKeepTheOrderOfTheirSources:
     def test_lr_an_edge_from_below_arrives_below_the_straight_one(self):
