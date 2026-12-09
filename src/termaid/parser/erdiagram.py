@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from ..model.erdiagram import Attribute, Entity, ERDiagram, Relationship
+from ..model.erdiagram import Attribute, Entity, ERDiagram, Relationship, Subgraph
 from ..utils import line_breaks
 from .flowchart import _parse_markdown_label
 
@@ -27,8 +27,9 @@ _ENTITY_RE = re.compile(
     r'^\s*' + _entity("e") + r'(?:\[(?P<alias>"[^"]*"|\w+)\])?' + _STYLE_CLASS + r'\s*(?:(?P<body>\{)\s*)?$'
 )
 
-# Subgraphs are not drawn; their entities are
+# A subgraph: subgraph Sales, subgraph "Customer Domain", subgraph id1 [title 1]
 _SUBGRAPH_RE = re.compile(r"^\s*subgraph\b")
+_SUBGRAPH_HEAD_RE = re.compile(r'^\s*subgraph\s+(?:"([^"]+)"|([^\s\["]+))(?:\s*\[([^\]]*)\])?\s*$')
 
 # Attribute inside entity body: type name [PK|FK|UK[, PK|FK|UK]] ["comment"]
 _ATTR_RE = re.compile(
@@ -111,6 +112,37 @@ def _ensure_entity(diagram: ERDiagram, name: str, quoted: bool = False) -> None:
         diagram.entities[name] = Entity(name=name, alias=shown if shown != name else "")
 
 
+def _subgraph(line: str) -> Subgraph:
+    m = _SUBGRAPH_HEAD_RE.match(line)
+    if not m:
+        rest = line.strip()[len("subgraph"):].strip()
+        return Subgraph(rest, rest)
+    sid = m.group(1) or m.group(2)
+    title = (m.group(3) or "").strip().strip('"')
+    return Subgraph(sid, title or sid)
+
+
+def _subgraphs_named(diagram: ERDiagram) -> None:
+    """A name a relationship gives that is a subgraph's id is that subgraph,
+    not an entity, unless an entity of that name has attributes."""
+    ids: set[str] = set()
+    stack = list(diagram.subgraphs)
+    while stack:
+        sg = stack.pop()
+        ids.add(sg.id)
+        stack.extend(sg.subgraphs)
+    gone = {n for n in ids if n in diagram.entities and not diagram.entities[n].attributes}
+    if not gone:
+        return
+    for n in gone:
+        del diagram.entities[n]
+    stack = list(diagram.subgraphs)
+    while stack:
+        sg = stack.pop()
+        sg.entities = [e for e in sg.entities if e not in gone]
+        stack.extend(sg.subgraphs)
+
+
 def parse_er_diagram(text: str) -> ERDiagram:
     """Parse a Mermaid ER diagram source into an ERDiagram model."""
     # Strip YAML frontmatter
@@ -119,7 +151,14 @@ def parse_er_diagram(text: str) -> ERDiagram:
     diagram = ERDiagram()
     lines = text.split("\n")
     i = 0
-    open_subgraphs = 0
+    open_subgraphs: list[Subgraph] = []
+    in_subgraph: set[str] = set()   # an entity stays in the first subgraph that names it
+
+    def ensure(name: str, quoted: bool) -> None:
+        _ensure_entity(diagram, name, quoted)
+        if open_subgraphs and name not in in_subgraph:
+            in_subgraph.add(name)
+            open_subgraphs[-1].entities.append(name)
 
     while i < len(lines):
         stripped = lines[i].strip()
@@ -138,15 +177,20 @@ def parse_er_diagram(text: str) -> ERDiagram:
             continue
 
         if _SUBGRAPH_RE.match(stripped):
-            open_subgraphs += 1
+            sg = _subgraph(stripped)
+            (open_subgraphs[-1].subgraphs if open_subgraphs else diagram.subgraphs).append(sg)
+            open_subgraphs.append(sg)
             continue
         if stripped == "end" and open_subgraphs:
-            open_subgraphs -= 1
+            open_subgraphs.pop()
             continue
 
         # Direction
         m = _DIRECTION_RE.match(stripped)
         if m:
+            if open_subgraphs:
+                diagram.warnings.append(f"Direction inside a subgraph (ignored): {stripped!r}")
+                continue
             d = m.group(1).upper()
             if d == "TD":
                 d = "TB"
@@ -164,8 +208,8 @@ def parse_er_diagram(text: str) -> ERDiagram:
             if quoted:
                 label = _markdown(label)
 
-            _ensure_entity(diagram, e1, m.group("e1") is not None)
-            _ensure_entity(diagram, e2, m.group("e2") is not None)
+            ensure(e1, m.group("e1") is not None)
+            ensure(e2, m.group("e2") is not None)
 
             diagram.relationships.append(Relationship(
                 entity1=e1,
@@ -184,7 +228,7 @@ def parse_er_diagram(text: str) -> ERDiagram:
             alias = m.group("alias") or ""
             if alias.startswith('"'):
                 alias = _markdown(alias.strip('"'))
-            _ensure_entity(diagram, entity_name, m.group("e") is not None)
+            ensure(entity_name, m.group("e") is not None)
             entity = diagram.entities[entity_name]
             if alias:
                 entity.alias = alias
@@ -218,4 +262,5 @@ def parse_er_diagram(text: str) -> ERDiagram:
         # Unrecognized line
         diagram.warnings.append(f"Unrecognized line: {stripped!r}")
 
+    _subgraphs_named(diagram)
     return diagram

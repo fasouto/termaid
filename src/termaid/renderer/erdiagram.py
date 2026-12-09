@@ -5,10 +5,12 @@ routed by the layered layout shared with class diagrams.
 """
 from __future__ import annotations
 
-from ..model.erdiagram import Entity, ERDiagram
+from ..model.erdiagram import Entity, ERDiagram, Subgraph
 from .canvas import Canvas
 from .charset import CharSet, default_charset
-from .relation_layout import Link, attach_end, draw_route, layout, put_label
+from .relation_layout import (
+    Group, Link, attach_end, draw_frames, draw_route, layout, put_frame_titles, put_label,
+)
 from ..utils import display_width
 
 # ── layout constants ──────────────────────────────────────────────
@@ -115,6 +117,10 @@ def _draw_entity_box(
     return width, height
 
 
+def _groups(subgraphs: list[Subgraph]) -> list[Group]:
+    return [Group(sg.id, sg.title, sg.entities, _groups(sg.subgraphs)) for sg in subgraphs]
+
+
 def render_er_diagram(diagram: ERDiagram, *, use_ascii: bool = False, padding_x: int = 2, gap: int = 4, cs: CharSet | None = None) -> Canvas:
     """Render an ERDiagram to a Canvas."""
     cs = cs or default_charset(use_ascii)
@@ -126,9 +132,10 @@ def render_er_diagram(diagram: ERDiagram, *, use_ascii: bool = False, padding_x:
         return Canvas(1, 1)
     links = [Link(rel.entity1, rel.entity2, True, rel.label, _card_text(rel.card1), _card_text(rel.card2))
              for rel in diagram.relationships]
-    lay = layout(sizes, links, gap, diagram.direction)
+    lay = layout(sizes, links, gap, diagram.direction, _groups(diagram.subgraphs))
     canvas = Canvas(lay.width, lay.height)
     corner = cs.corner_top_left if use_ascii else None
+    draw_frames(canvas, lay.frames, cs)
 
     # Every line first, then the text, so a later line never cuts a label.
     for rel, route in zip(diagram.relationships, lay.routes):
@@ -146,13 +153,20 @@ def render_er_diagram(diagram: ERDiagram, *, use_ascii: bool = False, padding_x:
             if text and at is not None:
                 put_label(canvas, at, text)
 
+    put_frame_titles(canvas, lay.frames, cs)
+
     for name, (x, y) in lay.positions.items():
         _draw_entity_box(canvas, x, y, diagram.entities[name], cs, padding_x=padding_x,
                          size=lay.sizes[name])
-    # A self-relationship's line comes back into the side of its box.
+    # A self-relationship's line comes back into the side of its box, and
+    # a line to a subgraph joins its frame.
     for rel, route in zip(diagram.relationships, lay.routes):
-        if route is not None and rel.entity1 == rel.entity2:
+        if route is None:
+            continue
+        loop = rel.entity1 == rel.entity2
+        if loop or rel.entity1 not in diagram.entities:
             attach_end(canvas, route, route.a, cs)
+        if loop or rel.entity2 not in diagram.entities:
             attach_end(canvas, route, route.b, cs)
 
     return canvas

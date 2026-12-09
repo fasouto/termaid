@@ -44,10 +44,18 @@ class Note:
 
 
 @dataclass
+class Namespace:
+    name: str                          # its own part of a dotted name: Engineering in Company.Engineering
+    title: str
+    classes: list[str] = field(default_factory=list)
+    namespaces: list[Namespace] = field(default_factory=list)
+
+
+@dataclass
 class ClassDiagram:
     classes: dict[str, ClassDef] = field(default_factory=dict)
     relationships: list[Relationship] = field(default_factory=list)
     notes: list[Note] = field(default_factory=list)
-    namespaces: dict[str, list[str]] = field(default_factory=dict)  # name -> its classes
+    namespaces: list[Namespace] = field(default_factory=list)  # the outermost ones
     direction: str = "TB"              # "TB" or "LR"
     warnings: list[str] = field(default_factory=list)
