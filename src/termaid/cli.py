@@ -99,7 +99,9 @@ def _auto_fit(
     from . import _layout_width
 
     def measure(**overrides):
-        return _layout_width(source, padding_y=args.padding_y, **overrides)
+        return _layout_width(
+            source, padding_y=args.padding_y, inline_edge_labels=args.inline_edge_labels, **overrides,
+        )
 
     result = fit_to_width(
         render, result, target_width, gap=args.gap, padding_x=args.padding_x, plain=_plain, measure=measure,
@@ -218,8 +220,8 @@ def _main(argv: list[str] | None) -> int:
     parser.add_argument(
         "--padding-y",
         type=int,
-        default=2,
-        help="Vertical padding inside node boxes (default: 2)",
+        default=0,
+        help="Vertical padding inside node boxes (default: 0). Use 2 for taller boxes.",
     )
     parser.add_argument(
         "--arrow-style",
@@ -276,8 +278,10 @@ def _main(argv: list[str] | None) -> int:
     )
     parser.add_argument(
         "--inline-edge-labels",
-        action="store_true",
-        help="Attach labels directly to their edges",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Write each flowchart edge label into a gap of its own line, as in ──yes──► "
+             "(default). --no-inline-edge-labels puts labels beside their lines instead.",
     )
     parser.add_argument(
         "--format",

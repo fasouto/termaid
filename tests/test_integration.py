@@ -64,6 +64,40 @@ class TestBasicRendering:
         assert "┄dotted label┄" in output
 
 
+class TestLabelsOnTheirLines:
+    """By default an edge label is written into its own line, so it cannot
+    be read as belonging to a neighbouring line."""
+
+    def test_a_label_across_the_flow_breaks_its_line(self):
+        assert "├─yes►│" in render("flowchart LR\n  A -->|yes| B")
+
+    def test_a_label_down_the_flow_sits_in_a_gap_of_its_line(self):
+        lines = render("flowchart TD\n  A -->|yes| B").split("\n")
+        x = lines[2].index("┬")
+        row = next(r for r, line in enumerate(lines) if "yes" in line)
+        assert lines[row][x - 1:x + 2] == "yes"
+        assert lines[row - 1][x] == "│" and lines[row + 1][x] == "▼"
+
+    def test_a_label_of_two_lines_across_the_flow_goes_beside_its_line(self):
+        out = render("flowchart LR\n  A -->|one<br>two| B")
+        assert "├───►│" in out and "one" in out and "two" in out
+
+    def test_the_old_placement_beside_the_line_is_an_option(self):
+        out = render("flowchart LR\n  A -->|yes| B", inline_edge_labels=False)
+        lines = out.split("\n")
+        assert "yes" in lines[0] and "├───►│" in lines[1]
+
+    def test_the_cli_turns_it_off(self, tmp_path, capsys):
+        from termaid.cli import main
+
+        path = tmp_path / "d.mmd"
+        path.write_text("flowchart LR\n  A -->|yes| B\n")
+        main([str(path), "--no-inline-edge-labels"])
+        assert capsys.readouterr().out.rstrip("\n") == render(
+            "flowchart LR\n  A -->|yes| B", inline_edge_labels=False,
+        )
+
+
 class TestAllDirections:
     def test_lr(self):
         output = render("graph LR\n  A --> B")

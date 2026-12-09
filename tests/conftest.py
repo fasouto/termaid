@@ -160,8 +160,8 @@ def edge_targets(lines: list[str], label: str, labels: list[str]) -> set[str]:
     """Labels of the boxes that the lines leaving ``label``'s box point into.
 
     Follows box-drawing connectors outward from every side of the box, goes
-    straight through ``┼`` crossings, and records the box an arrowhead points
-    at. ``labels`` are the node boxes to look for, located with ``find_box``.
+    straight through ``┼`` crossings and through a label written into the
+    line, and records the box an arrowhead points at. ``labels`` are the node boxes to look for, located with ``find_box``.
     """
     return _follow_lines(lines, label, labels)[0]
 
@@ -208,7 +208,18 @@ def _follow_lines(
             if hit:
                 reached.add(hit)
             continue
-        links = _LINKS.get(ch, "")
+        if ch not in _LINKS:
+            # A label written into its own line: the line runs on past it.
+            dr, dc = _STEP[heading]
+            run = ""
+            r, c = row, col
+            while len(run) < 40 and box_at(r, c) is None and char(r, c) not in _LINKS and char(r, c) not in _ARROWS:
+                run += char(r, c)
+                r, c = r + dr, c + dc
+            if run.strip() and (char(r, c) in _ARROWS or _BACK[heading] in _LINKS.get(char(r, c), "")):
+                todo.append((r, c, heading))
+            continue
+        links = _LINKS[ch]
         if _BACK[heading] not in links:
             continue
         outs = heading if ch == "┼" else [d for d in links if d != _BACK[heading]]

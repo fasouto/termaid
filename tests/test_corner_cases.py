@@ -991,7 +991,7 @@ class TestControlCharacters:
         assert "\u200fשלום abc" in out and "\u200dx" in out
         assert display_width("\u200fשלום") == 4
         lines = out.split("\n")
-        assert display_width(lines[2][:lines[2].index("├")]) == lines[0].index("┐")
+        assert display_width(lines[1][:lines[1].index("├")]) == lines[0].index("┐")
 
 
 

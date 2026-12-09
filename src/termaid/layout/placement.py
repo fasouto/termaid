@@ -1,7 +1,7 @@
 """Node placement and sizing for the layout engine.
 
 Handles placing nodes on the grid, computing column widths and row
-heights based on label content, and normalizing sizes within layers.
+heights based on label content.
 """
 from __future__ import annotations
 
@@ -11,7 +11,6 @@ from ..utils import display_width, wrap_display_text
 from .grid import (
     STRIDE,
     MAX_LABEL_WIDTH,
-    MAX_NORMALIZED_WIDTH,
     GridCoord,
     GridLayout,
     NodePlacement,
@@ -205,38 +204,6 @@ def _can_place(layout: GridLayout, gc: GridCoord) -> bool:
     return True
 
 
-def normalize_sizes(graph: Graph, layout: GridLayout) -> None:
-    """Normalize node widths within the same layer of a TD/BT graph, capped at a maximum.
-
-    Nodes at the same flow level sit side by side in TD, so they get the same
-    width. In LR they are stacked, and each keeps the height of its own label,
-    as in Mermaid: padding every box in a column to the tallest one makes
-    the whole diagram much taller.
-    """
-    direction = graph.direction.normalized()
-    if not direction.is_vertical:
-        return
-
-    # Group placements by layer
-    layer_groups: dict[int, list[NodePlacement]] = {}
-    for nid, p in layout.placements.items():
-        # Skip junctions from normalization
-        node = graph.nodes.get(nid)
-        if node and node.shape == NodeShape.JUNCTION:
-            continue
-        layer_groups.setdefault(p.grid.row, []).append(p)  # same row = same layer
-
-    for placements in layer_groups.values():
-        if len(placements) < 2:
-            continue  # single node in layer, nothing to normalize
-
-        cols = {p.grid.col for p in placements}
-        max_w = max(layout.col_widths.get(c, 1) for c in cols)
-        target = min(max_w, MAX_NORMALIZED_WIDTH)
-        for c in cols:
-            layout.col_widths[c] = max(layout.col_widths.get(c, 1), target)
-
-
 def compute_sizes(
     graph: Graph,
     layout: GridLayout,
@@ -244,6 +211,7 @@ def compute_sizes(
     padding_y: int,
     gap: int = 4,
     max_label_width: int | None = None,
+    inline_labels: bool = True,
 ) -> None:
     """Compute column widths and row heights based on node content.
 
@@ -260,6 +228,7 @@ def compute_sizes(
                 edge.label = "\n".join(
                     wrap_display_text(edge.label, max_label_width, hard_break=False)
                 )
+    busy = _boxes_with_busy_sides(graph, layout)
     for nid, placement in layout.placements.items():
         node = graph.nodes[nid]
 
@@ -269,6 +238,7 @@ def compute_sizes(
             row = placement.grid.row
             layout.col_widths[col] = max(layout.col_widths.get(col, 1), 1)
             layout.row_heights[row] = max(layout.row_heights.get(row, 1), 1)
+            layout.label_sizes[nid] = (1, 1)
             continue
 
         label = node.label
@@ -293,11 +263,15 @@ def compute_sizes(
         if node.shape == NodeShape.CYLINDER:
             # The lid's rim takes the first row inside the box.
             content_height = max(content_height, text_height + 1)
+        elif node.shape == NodeShape.DOUBLE_CIRCLE:
+            # The inner ring takes the first and last rows inside the box.
+            content_height = max(content_height, text_height + 2)
 
         # Ensure minimum sizes
         content_width = max(content_width, 3)
-        content_height = max(content_height, 1)
+        content_height = max(content_height, 1, _SIDE_ROWS * (nid in busy))
 
+        layout.label_sizes[nid] = (content_width, content_height)
         col = placement.grid.col
         row = placement.grid.row
 
@@ -339,7 +313,57 @@ def compute_sizes(
     _expand_gaps_for_turns(graph, layout)
 
     # Expand gaps to fit edge labels
-    _expand_gaps_for_edge_labels(graph, layout)
+    _expand_gaps_for_edge_labels(graph, layout, inline_labels)
+
+
+# Rows inside a box whose side takes more than one edge end: the old
+# default, a row above and below the one its edges meet in the middle.
+_SIDE_ROWS = 3
+
+
+def _boxes_with_busy_sides(graph: Graph, layout: GridLayout) -> set[str]:
+    """Nodes whose box needs rows beside its label for edges on one side.
+
+    Counted from the grid alone, before routing. In TD, back edges and
+    edges within a layer meet boxes on their sides, and two edge ends on
+    one side need a row each so each keeps its own arrowhead. In LR, where three or more lines leave one node or merge
+    into one trunk, the line straight through their junction steps a row
+    aside at its other end, so that the junction does not read as a
+    crossing. LR arrivals on the left need nothing: they merge before
+    their arrowhead anyway.
+    """
+    from collections import Counter
+
+    from .layers import bus_edges
+
+    busy: set[str] = set()
+    placed = [
+        (i, edge, layout.placements[edge.source], layout.placements[edge.target])
+        for i, edge in enumerate(graph.edges)
+        if edge.source in layout.placements and edge.target in layout.placements
+        and not edge.is_self_reference
+    ]
+    if graph.direction.normalized().is_horizontal:
+        fan_ins = [idxs for key, idxs in bus_edges(graph).items() if key.fan_in and len(idxs) >= 3]
+        in_fan_in = {i for idxs in fan_ins for i in idxs}
+        forward_out = Counter(edge.source for _, edge, src, tgt in placed if tgt.grid.col > src.grid.col)
+        for i, edge, src, tgt in placed:
+            if src.grid.row == tgt.grid.row and tgt.grid.col > src.grid.col:
+                if i in in_fan_in:
+                    busy.add(edge.source)
+                if forward_out[edge.source] >= 3:
+                    busy.add(edge.target)
+        return busy
+    side_ends: Counter[tuple[str, bool]] = Counter()
+    for _, edge, src, tgt in placed:
+        if tgt.grid.row < src.grid.row:
+            side_ends[(edge.target, True)] += 1
+            side_ends[(edge.source, True)] += 1
+        elif tgt.grid.row == src.grid.row:
+            side_ends[(edge.target, src.grid.col > tgt.grid.col)] += 1
+            side_ends[(edge.source, tgt.grid.col > src.grid.col)] += 1
+    busy.update(nid for (nid, _), count in side_ends.items() if count > 1)
+    return busy
 
 
 _MIN_TURN_GAP = 3
@@ -360,7 +384,7 @@ def _expand_gaps_for_turns(graph: Graph, layout: GridLayout) -> None:
             layout.col_widths[last_gap_col] = max(layout.col_widths.get(last_gap_col, 1), _MIN_TURN_GAP)
 
 
-def _expand_gaps_for_edge_labels(graph: Graph, layout: GridLayout) -> None:
+def _expand_gaps_for_edge_labels(graph: Graph, layout: GridLayout, inline: bool) -> None:
     """Expand gap cells between nodes to fit edge labels.
 
     For an edge that runs horizontally: expand gap columns so labels fit
@@ -397,8 +421,9 @@ def _expand_gaps_for_edge_labels(graph: Graph, layout: GridLayout) -> None:
             gap_end = c2 - 2
             if gap_start > gap_end:
                 continue
-            # Need: gap_width + 1 >= label_len + 2  ->  gap_width >= label_len + 1
-            needed = label_len + 1
+            # Need: gap_width + 1 >= label_len + 2  ->  gap_width >= label_len + 1.
+            # Written into its line it needs a line cell before it too.
+            needed = label_len + 1 + (inline and len(lines) == 1)
             # Distribute across first gap cell (simplest approach)
             cur = layout.col_widths.get(gap_start, 4)
             layout.col_widths[gap_start] = max(cur, needed)
@@ -453,10 +478,13 @@ def _expand_gaps_for_edge_labels(graph: Graph, layout: GridLayout) -> None:
             c_max = max(src_col, tgt_col)
             for c in range(c_min + 2, c_max, STRIDE):
                 gap_cols.add(c)
+            if inline:
+                # Centred on its line, half the label is on each side.
+                gap_cols |= {src_col - 2, src_col + 2}
             for gap_col in gap_cols:
                 if gap_col >= 0 and gap_col in layout.col_widths:
                     cur = layout.col_widths[gap_col]
-                    layout.col_widths[gap_col] = max(cur, label_len + 1)
+                    layout.col_widths[gap_col] = max(cur, label_len // 2 + 2 if inline else label_len + 1)
 
     # For vertical flow: when multiple labeled edges leave the same source,
     # ensure the gap row is tall enough for all labels with spacing.

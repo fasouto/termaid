@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum, auto
+from bisect import bisect_left, bisect_right
 from itertools import chain
 from typing import Callable
 
@@ -65,6 +66,7 @@ def layout_and_route(
     padding_y: int,
     gap: int,
     max_label_width: int | None,
+    inline_labels: bool = True,
 ) -> tuple[GridLayout, list[RoutedEdge]]:
     """Lay out the graph and route its edges.
 
@@ -73,7 +75,7 @@ def layout_and_route(
     crowded routes.
     """
     extra: dict[int, int] = {}
-    layout = compute_layout(graph, padding_x, padding_y, gap, max_label_width)
+    layout = compute_layout(graph, padding_x, padding_y, gap, max_label_width, inline_labels=inline_labels)
     grow_gaps = len(graph.edges) <= _MAX_GAP_EDGES
     routed = route_edges(graph, layout, grow_gaps)
     for _ in range(_MAX_GAP_ROUNDS if grow_gaps else 0):
@@ -81,14 +83,16 @@ def layout_and_route(
         if not crowded:
             break
         grown = {g: extra.get(g, 0) + (g in crowded) for g in extra.keys() | crowded}
-        next_layout = compute_layout(graph, padding_x, padding_y, gap, max_label_width, grown)
+        next_layout = compute_layout(graph, padding_x, padding_y, gap, max_label_width, grown, inline_labels=inline_labels)
         next_routed = route_edges(graph, next_layout)
         if sum(bool(r.crowded) for r in next_routed) >= sum(bool(r.crowded) for r in routed):
             break
         extra, layout, routed = grown, next_layout, next_routed
     lanes = _cramped_arrow_lanes(routed, layout, graph.direction.normalized().is_vertical)
     if lanes:
-        layout = compute_layout(graph, padding_x, padding_y, gap, max_label_width, extra, lanes)
+        layout = compute_layout(
+            graph, padding_x, padding_y, gap, max_label_width, extra, lanes, inline_labels=inline_labels,
+        )
         routed = route_edges(graph, layout)
     return layout, routed
 
@@ -170,6 +174,7 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
         for edge in graph.edges
     ]
     places = [_endpoint_places(edge, graph) for edge in graph.edges]
+    lanes = _back_edge_lanes(graph, endpoints, flows, direction)
     ends = {
         i: _end_cells(src, tgt, flows[i])
         for i, (src, tgt) in enumerate(endpoints)
@@ -223,7 +228,7 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
         bus = bus_cells.setdefault(key, _BusCells()) if key else _BusCells()
         re = _route_edge(
             edge, src, tgt, layout, flows[i], (shared - bus.branches) | forbidden,
-            _prefer_cells(bus.preferred, penalty), crossings, blocked, find_crowded,
+            _prefer_cells(bus.preferred, penalty), crossings, blocked, find_crowded, lanes.get(i),
         )
         re.index = i
         routed.append(re)
@@ -235,6 +240,7 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
             bus.preferred.update(re.occupied_cells)
 
     routed.sort(key=lambda re: re.index)
+    _attach_to_boxes(routed, layout)
     _step_off_four_way_splits(routed, layout, vertical, bus_of)
     _fit_boxes_to_corridors(facing_homes, layout, sg_bounds, sg_regions, direction)
 
@@ -257,6 +263,33 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
     _keep_runs_off_titles(routed, layout)
 
     return routed
+
+
+def _attach_to_boxes(routed: list[RoutedEdge], layout: GridLayout) -> None:
+    """Move each end of a path from its node's grid border onto the drawn
+    box, which can be smaller than its grid cells. The end moves along the
+    path's first or last segment, so the segment only grows."""
+    for re in routed:
+        path = re.draw_path
+        if len(path) < 2:
+            continue
+        for index, node_id, is_sg, side in (
+            (0, re.edge.source, re.edge.source_is_subgraph, re.start_dir),
+            (-1, re.edge.target, re.edge.target_is_subgraph, re.end_dir),
+        ):
+            p = layout.placements.get(node_id)
+            if p is None or is_sg:
+                continue
+            x, y = path[index]
+            if side is AttachDir.LEFT:
+                x = p.draw_x
+            elif side is AttachDir.RIGHT:
+                x = p.draw_x + p.draw_width - 1
+            elif side is AttachDir.TOP:
+                y = p.draw_y
+            else:
+                y = p.draw_y + p.draw_height - 1
+            path[index] = (x, y)
 
 
 def _split_unlike_departures(routed: list[RoutedEdge], layout: GridLayout, vertical: bool) -> None:
@@ -541,7 +574,8 @@ def _step_off_four_way_splits(
                 x, y = layout.grid_to_draw_center(*cell)
                 for re in lines:
                     path = re.draw_path[::-1] if fan_in else re.draw_path
-                    if _step_aside(path, x, y, vertical):
+                    box = layout.placements.get(re.edge.source if fan_in else re.edge.target)
+                    if _step_aside(path, x, y, vertical, box):
                         re.draw_path[:] = path[::-1] if fan_in else path
                         break
 
@@ -551,15 +585,27 @@ def _is_straight(exits: set[tuple[int, int]]) -> bool:
     return (a, b) == (-c, -d)
 
 
-def _step_aside(path: list[tuple[int, int]], x: int, y: int, vertical: bool) -> bool:
+def _step_aside(
+    path: list[tuple[int, int]], x: int, y: int, vertical: bool, box: NodePlacement | None,
+) -> bool:
+    """Move the run of *path* through (x, y) one cell aside, toward a side
+    where its end still meets *box* between the box's corners."""
     for k, ((x0, y0), (x1, y1)) in enumerate(zip(path, path[1:])):
         through = (x0 == x1 == x and min(y0, y1) < y < max(y0, y1)) if vertical else (
             y0 == y1 == y and min(x0, x1) < x < max(x0, x1))
-        if through:
-            side = (x + 1, y) if vertical else (x, y + 1)
-            end = (x1 + 1, y1) if vertical else (x1, y1 + 1)
+        if not through:
+            continue
+        for step in (1, -1):
+            side = (x + step, y) if vertical else (x, y + step)
+            end = (x1 + step, y1) if vertical else (x1, y1 + step)
+            if k + 2 == len(path) and box is not None and not (
+                box.draw_x < end[0] < box.draw_x + box.draw_width - 1 if vertical
+                else box.draw_y < end[1] < box.draw_y + box.draw_height - 1
+            ):
+                continue
             path[k + 1:k + 2] = [(x, y), side, end]
             return True
+        return False
     return False
 
 
@@ -718,7 +764,9 @@ def _apply_spread(
             return None
         if departure is None:
             step = min(2, (hi - lo) // max(n - 1, 1))
-            return [int((i - (n - 1) / 2) * step) for i in range(n)]
+            # Centred on pos, or as near as the border allows.
+            first = min(max(lo, pos - ((n - 1) * step + 1) // 2), hi - (n - 1) * step)
+            return [first + i * step - pos for i in range(n)]
         k = next(k for k, lane in enumerate(order) if lane[0] is departure)
         for step in (2, 1):
             if lo <= pos - k * step and pos + (n - 1 - k) * step <= hi:
@@ -1160,6 +1208,122 @@ def _get_attach_point(
 
 _BACKWARD = {Direction.LR: Direction.RL, Direction.TB: Direction.BT}
 
+# A run along the flow (across = its lane) or across it (along = its layer),
+# in grid units: (is_along, fixed, low, high).
+_Run = tuple[bool, int, int, int]
+
+
+def _back_edge_lanes(
+    graph: Graph,
+    endpoints: list[tuple[NodePlacement | None, NodePlacement | None]],
+    flows: list[Direction],
+    direction: Direction,
+) -> dict[int, tuple[tuple[AttachDir, AttachDir], tuple[AttachDir, AttachDir]]]:
+    """Attachments for the back edges that cross fewer edges in another lane.
+
+    A back edge runs against the flow in a lane beside its nodes: by
+    default the one past both of them (right in TD, below in LR). The lane
+    before both, and the one between them when they sit in different
+    columns, are the others. Each lane is scored by the runs of other
+    edges it crosses, with every edge drawn as it would run from the grid
+    positions of its ends, and by the boxes in the way of its runs across
+    the flow. The default lane keeps ties.
+    """
+    vertical = direction.is_vertical
+    far, near = (AttachDir.RIGHT, AttachDir.LEFT) if vertical else (AttachDir.BOTTOM, AttachDir.TOP)
+
+    def ends(i: int) -> tuple[int, int, int, int] | None:
+        src, tgt = endpoints[i]
+        edge = graph.edges[i]
+        if (
+            src is None or tgt is None or edge.is_self_reference or edge.style is EdgeStyle.INVISIBLE
+            or edge.source_is_subgraph or edge.target_is_subgraph or flows[i] is not direction
+        ):
+            return None
+        if vertical:
+            return src.grid.row, src.grid.col, tgt.grid.row, tgt.grid.col
+        return src.grid.col, src.grid.row, tgt.grid.col, tgt.grid.row
+
+    def back_runs(sa: int, sx: int, ta: int, tx: int, lane: int) -> list[_Run]:
+        return [
+            (False, sa, min(sx, lane), max(sx, lane)),
+            (True, lane, ta, sa),
+            (False, ta, min(tx, lane), max(tx, lane)),
+        ]
+
+    placed = {i: e for i in range(len(graph.edges)) if (e := ends(i))}
+    runs: dict[int, list[_Run]] = {}
+    for i, (sa, sx, ta, tx) in placed.items():
+        if ta < sa:
+            runs[i] = back_runs(sa, sx, ta, tx, max(sx, tx) + 2)
+        elif ta == sa:
+            runs[i] = [(False, sa, min(sx, tx), max(sx, tx))]
+        elif sx == tx:
+            runs[i] = [(True, sx, sa, ta)]
+        else:
+            turn = ta - 2
+            runs[i] = [(True, sx, sa, turn), (False, turn, min(sx, tx), max(sx, tx)), (True, tx, turn, ta)]
+    # Runs indexed by where they stand, so a run is checked only against
+    # the runs it can cross.
+    spans: dict[bool, dict[int, list[tuple[int, int]]]] = {True: {}, False: {}}
+    for rs in runs.values():
+        for is_along, fixed, lo, hi in rs:
+            spans[is_along].setdefault(fixed, []).append((lo, hi))
+    keys = {is_along: sorted(table) for is_along, table in spans.items()}
+
+    def crossings(run: _Run) -> int:
+        is_along, fixed, lo, hi = run
+        other, table = keys[not is_along], spans[not is_along]
+        return sum(
+            s0 < fixed < s1
+            for k in other[bisect_right(other, lo):bisect_left(other, hi)]
+            for s0, s1 in table[k]
+        )
+
+    def crosses(a: _Run, b: _Run) -> bool:
+        if a[0] == b[0]:
+            return False
+        along, across = (a, b) if a[0] else (b, a)
+        return along[2] < across[1] < along[3] and across[2] < along[1] < across[3]
+
+    # A box in the way of a run across the flow costs a bend round it and
+    # the crossings of its lines on the side with fewer of them.
+    lines_in: dict[tuple[int, int], int] = {}
+    lines_out: dict[tuple[int, int], int] = {}
+    for sa, sx, ta, tx in placed.values():
+        lines_out[(sa, sx)] = lines_out.get((sa, sx), 0) + 1
+        lines_in[(ta, tx)] = lines_in.get((ta, tx), 0) + 1
+    boxes: dict[int, list[tuple[int, int]]] = {}
+    for a, x in lines_in.keys() | lines_out.keys():
+        boxes.setdefault(a, []).append((x, 1 + min(lines_in.get((a, x), 0), lines_out.get((a, x), 0))))
+
+    chosen: dict[int, tuple[tuple[AttachDir, AttachDir], tuple[AttachDir, AttachDir]]] = {}
+    for i, (sa, sx, ta, tx) in placed.items():
+        if ta >= sa:
+            continue
+
+        def score(lane: int) -> int:
+            own = back_runs(sa, sx, ta, tx, lane)
+            in_way = sum(
+                cost
+                for is_along, a, lo, hi in own if not is_along
+                for x, cost in boxes.get(a, ()) if lo < x < hi and (a, x) not in ((sa, sx), (ta, tx))
+            )
+            # The index holds this edge's own default lane too.
+            mine = sum(crosses(r, d) for r in own for d in runs[i])
+            return sum(crossings(r) for r in own) - mine + in_way
+
+        default = max(sx, tx) + 2
+        options = [min(sx, tx) - 2] + ([tx + 2 if sx > tx else tx - 2] if sx != tx else [])
+        best, best_score = default, score(default)
+        for lane in options:
+            if lane >= 0 and (lane_score := score(lane)) < best_score:
+                best, best_score = lane, lane_score
+        if best != default:
+            side = (far if best > sx else near, far if best > tx else near)
+            chosen[i] = (side, (far, far))
+    return chosen
+
 
 def _determine_directions(
     src: NodePlacement,
@@ -1229,14 +1393,16 @@ def _route_edge(
     crossings: dict[tuple[int, int], bool],
     blocked: set[tuple[int, int]],
     find_crowded: bool,
+    sides: tuple[tuple[AttachDir, AttachDir], tuple[AttachDir, AttachDir]] | None = None,
 ) -> RoutedEdge:
     """Route a single edge between two nodes.
 
     The route keeps off ``blocked`` cells and passes ``crossings`` only
     perpendicularly. When neither attachment allows that, it takes the
-    path through the fewest such cells.
+    path through the fewest such cells. ``sides`` overrides the preferred
+    and alternative attachments.
     """
-    preferred, alt = _determine_directions(src, tgt, direction)
+    preferred, alt = sides or _determine_directions(src, tgt, direction)
 
     # Try preferred path
     # Don't exclude source/target from obstacles — edges must not route

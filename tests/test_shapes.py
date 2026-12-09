@@ -152,6 +152,6 @@ class TestCylinderLabelKeepsOffTheLid:
             "╰─────────╯",
         ]
 
-    def test_the_default_cylinder_is_unchanged(self):
-        out = render('flowchart LR\n  A[("Store")]').split("\n")
+    def test_the_old_padding_gives_the_old_cylinder(self):
+        out = render('flowchart LR\n  A[("Store")]', padding_y=2).split("\n")
         assert out[2].strip("│ ") == "Store" and len([row for row in out if row.strip()]) == 5

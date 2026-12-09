@@ -182,9 +182,10 @@ def _layout_width(
     source: str,
     *,
     padding_x: int = 4,
-    padding_y: int = 2,
+    padding_y: int = 0,
     gap: int = 4,
     max_label_width: int | None = None,
+    inline_edge_labels: bool = True,
     partial: bool = False,
     **_drawing_options,
 ) -> int:
@@ -198,7 +199,9 @@ def _layout_width(
         return 0
     from .renderer.draw import layout_width
 
-    return layout_width(_parse_graph(text), padding_x, padding_y, gap, max_label_width)
+    # Architecture diagrams always put labels beside their lines.
+    inline_edge_labels = inline_edge_labels and not text.startswith("architecture")
+    return layout_width(_parse_graph(text), padding_x, padding_y, gap, max_label_width, inline_edge_labels)
 
 
 class _Rendered(NamedTuple):
@@ -295,7 +298,7 @@ def _render_canvas(
     if text.startswith("packet"):
         from .parser.packet import parse_packet
         from .renderer.packet import render_packet
-        packet_extra = {"padding_y": padding_y} if padding_y != 2 else {}
+        packet_extra = {"padding_y": padding_y} if padding_y != 0 else {}
         packet = parse_packet(text)
         packet.title = packet.title or _frontmatter_title(source)
         return _Rendered(render_packet(
@@ -362,10 +365,10 @@ def render(
     *,
     use_ascii: bool = False,
     padding_x: int = 4,
-    padding_y: int = 2,
+    padding_y: int = 0,
     rounded_edges: bool = True,
     gap: int = 4,
-    inline_edge_labels: bool = False,
+    inline_edge_labels: bool = True,
     max_label_width: int | None = None,
     arrow_style: str = "pointer",
     partial: bool = False,
@@ -376,9 +379,12 @@ def render(
         source: Mermaid diagram source text
         use_ascii: Use ASCII characters instead of Unicode box-drawing
         padding_x: Horizontal padding inside node boxes
-        padding_y: Vertical padding inside node boxes
+        padding_y: Vertical padding inside node boxes (default: 0, so a
+            one-line box is three rows tall)
         gap: Space between nodes (default: 4)
-        inline_edge_labels: Attach flowchart labels directly to their edges
+        inline_edge_labels: Write each flowchart edge label into a gap of its
+            own line (default), or beside it where the line has no room.
+            False puts every label beside its line.
         max_label_width: Wrap labels wider than this many columns at word
             boundaries. Applies to flowcharts (default 20) and sequence
             diagrams (unwrapped by default), and mindmaps. Pie, quadrant, XY
@@ -422,11 +428,11 @@ def render_rich(
     *,
     use_ascii: bool = False,
     padding_x: int = 4,
-    padding_y: int = 2,
+    padding_y: int = 0,
     rounded_edges: bool = True,
     theme: str = "default",
     gap: int = 4,
-    inline_edge_labels: bool = False,
+    inline_edge_labels: bool = True,
     max_label_width: int | None = None,
     arrow_style: str = "pointer",
     partial: bool = False,
@@ -439,10 +445,13 @@ def render_rich(
         source: Mermaid diagram source text
         use_ascii: Use ASCII characters instead of Unicode
         padding_x: Horizontal padding inside node boxes
-        padding_y: Vertical padding inside node boxes
+        padding_y: Vertical padding inside node boxes (default: 0, so a
+            one-line box is three rows tall)
         theme: Color theme name (default, terra, neon, mono, amber, phosphor)
         gap: Space between nodes (default: 4)
-        inline_edge_labels: Attach flowchart labels directly to their edges
+        inline_edge_labels: Write each flowchart edge label into a gap of its
+            own line (default), or beside it where the line has no room.
+            False puts every label beside its line.
         max_label_width: Wrap labels wider than this many columns at word
             boundaries. Applies to flowcharts (default 20) and sequence
             diagrams (unwrapped by default), and mindmaps. Pie, quadrant, XY
@@ -491,10 +500,10 @@ def render_styled(
     *,
     use_ascii: bool = False,
     padding_x: int = 4,
-    padding_y: int = 2,
+    padding_y: int = 0,
     rounded_edges: bool = True,
     gap: int = 4,
-    inline_edge_labels: bool = False,
+    inline_edge_labels: bool = True,
     max_label_width: int | None = None,
     arrow_style: str = "pointer",
     partial: bool = False,
