@@ -125,8 +125,8 @@ class TestCliWrapFit:
         from termaid.cli import _auto_fit
         source = 'timeline\n  title Plan\n  2024 : Design the thing\n  2025 : Build the thing'
         args = argparse.Namespace(
-            gap=4, padding_x=4, padding_y=2, ascii=False, sharp_edges=False,
-            inline_edge_labels=False, no_auto_fit=False, strict_width=False, arrow_style="pointer",
+            gap=4, padding_x=4, padding_y=0, ascii=False, sharp_edges=False,
+            inline_edge_labels=True, no_auto_fit=False, strict_width=False, arrow_style="pointer",
             diagnostics_format="text",
         )
         calls: list[dict] = []
