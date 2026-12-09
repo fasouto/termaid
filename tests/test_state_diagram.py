@@ -511,4 +511,4 @@ class TestConcurrentRegions:
         top = next(i for i, r in enumerate(rows) if "┬" in r)
         col = rows[top].index("┬")
         down = "".join(r[col] if col < len(r) else " " for r in rows[top:])
-        assert re.fullmatch(r"┬┆+┼┆+┴.*", down, re.S), out
+        assert re.fullmatch(r"┬┆+┼┆+┴.*", down, re.DOTALL), out
