@@ -1,0 +1,35 @@
+"""Flowchart drawing fixes from issue #51: loops, fan-ins, duplicate edges,
+subgraph-member edges, ASCII junctions, label breaks, shapes and speed."""
+from __future__ import annotations
+
+from termaid import render
+
+
+def lines_of(source: str, **kw) -> list[str]:
+    return render(source, **kw).splitlines()
+
+
+class TestAsciiJunctions:
+    def test_a_branch_and_a_crossing_are_plus_signs(self):
+        out = render("graph TD\nA-->C\nA-->D\nB-->C\nB-->D\nA-->E", use_ascii=True)
+        rows = out.splitlines()
+        # Every vertical run is unbroken: a '|' is never directly above a '-'
+        # that ends the run (a crossing must read as '+').
+        for r in range(len(rows) - 2):
+            for c, ch in enumerate(rows[r]):
+                below = rows[r + 1][c] if c < len(rows[r + 1]) else " "
+                below2 = rows[r + 2][c] if c < len(rows[r + 2]) else " "
+                if ch == "|" and below == "-" and below2 in "|v":
+                    raise AssertionError(f"crossing drawn as '-' at row {r + 1} col {c}:\n{out}")
+
+    def test_lines_meeting_in_ascii_merge_into_a_plus(self):
+        from termaid.renderer.canvas import Canvas
+
+        c = Canvas(3, 3)
+        c.draw_horizontal(1, 0, 2, "-")
+        c.draw_vertical(1, 0, 2, "|")
+        assert c.to_string().splitlines()[1] == "-+-"
+        c = Canvas(3, 3)
+        c.draw_vertical(1, 0, 2, ":")
+        c.draw_horizontal(1, 0, 2, "=")
+        assert c.to_string().splitlines()[1] == "=+="
