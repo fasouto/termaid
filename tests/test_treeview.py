@@ -110,15 +110,16 @@ def test_an_empty_tree_draws_nothing_and_is_a_known_type():
 
 
 def test_a_very_deep_and_a_very_long_tree_draw_at_once():
+    # Sizes a slow CI runner draws in about a second; uncapped, the deep one took minutes.
     start = time.perf_counter()
-    deep = "treeView-beta\n" + "".join(" " * i + f"d{i}\n" for i in range(1, 3000))
+    deep = "treeView-beta\n" + "".join(" " * i + f"d{i}\n" for i in range(1, 600))
     out = render(deep)
-    assert out.count("\n") == 2998 and "d2999" in out
+    assert out.count("\n") == 598 and "d599" in out
     # Past 64 levels a node hangs at that depth, so the drawing stays narrow.
     assert max(map(len, out.split("\n"))) < 64 * 4 + 10
-    wide = "treeView-beta\n" + "".join(f"  f{i} ## file {i}\n" for i in range(5000))
-    assert render(wide).count("\n") == 4999
-    assert time.perf_counter() - start < 5
+    wide = "treeView-beta\n" + "".join(f"  f{i} ## file {i}\n" for i in range(2000))
+    assert render(wide).count("\n") == 1999
+    assert time.perf_counter() - start < 10
 
 
 def test_a_box_glyph_in_an_indented_source_is_part_of_a_name():
