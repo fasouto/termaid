@@ -619,7 +619,7 @@ edge or message whose target hasn't arrived yet is left out until it has.
 | `--gap N` | Space between nodes (default: 4). Use `1` or `2` for compact diagrams |
 | `--arrow-style STYLE` | Arrowheads: `pointer` (default, `► ◄ ▼ ▲`), `triangle` (`▶ ◀ ▼ ▲`) or `outline` (`▷ ◁ ▽ △`). Also `arrow_style=` in `render()`, `render_rich()`, `render_styled()` and `MermaidWidget` |
 | `--arrow-styles` | List the arrowhead styles |
-| `--inline-edge-labels` | Attach flowchart labels directly to their edges |
+| `--no-inline-edge-labels` | Put flowchart edge labels beside their lines. By default a label is written into a gap of its own line (`─yes►`), or beside it where the line has no room. Also `inline_edge_labels=False` in `render()`, `render_rich()` and `render_styled()` |
 | `--width N` | Max output width. Re-renders with smaller gap/padding, then wraps labels, if exceeded |
 | `--strict-width` | Exit with status 2 instead of a warning when the output is still wider than `--width` |
 | `--max-height ROWS` | Exit with status 2 when the output has more than `ROWS` lines (a check, not a fitting target) |

@@ -211,6 +211,7 @@ def compute_sizes(
     padding_y: int,
     gap: int = 4,
     max_label_width: int | None = None,
+    inline_labels: bool = True,
 ) -> None:
     """Compute column widths and row heights based on node content.
 
@@ -312,7 +313,7 @@ def compute_sizes(
     _expand_gaps_for_turns(graph, layout)
 
     # Expand gaps to fit edge labels
-    _expand_gaps_for_edge_labels(graph, layout)
+    _expand_gaps_for_edge_labels(graph, layout, inline_labels)
 
 
 # Rows inside a box whose side takes more than one edge end: the old
@@ -383,7 +384,7 @@ def _expand_gaps_for_turns(graph: Graph, layout: GridLayout) -> None:
             layout.col_widths[last_gap_col] = max(layout.col_widths.get(last_gap_col, 1), _MIN_TURN_GAP)
 
 
-def _expand_gaps_for_edge_labels(graph: Graph, layout: GridLayout) -> None:
+def _expand_gaps_for_edge_labels(graph: Graph, layout: GridLayout, inline: bool) -> None:
     """Expand gap cells between nodes to fit edge labels.
 
     For an edge that runs horizontally: expand gap columns so labels fit
@@ -420,8 +421,9 @@ def _expand_gaps_for_edge_labels(graph: Graph, layout: GridLayout) -> None:
             gap_end = c2 - 2
             if gap_start > gap_end:
                 continue
-            # Need: gap_width + 1 >= label_len + 2  ->  gap_width >= label_len + 1
-            needed = label_len + 1
+            # Need: gap_width + 1 >= label_len + 2  ->  gap_width >= label_len + 1.
+            # Written into its line it needs a line cell before it too.
+            needed = label_len + 1 + (inline and len(lines) == 1)
             # Distribute across first gap cell (simplest approach)
             cur = layout.col_widths.get(gap_start, 4)
             layout.col_widths[gap_start] = max(cur, needed)
@@ -476,10 +478,13 @@ def _expand_gaps_for_edge_labels(graph: Graph, layout: GridLayout) -> None:
             c_max = max(src_col, tgt_col)
             for c in range(c_min + 2, c_max, STRIDE):
                 gap_cols.add(c)
+            if inline:
+                # Centred on its line, half the label is on each side.
+                gap_cols |= {src_col - 2, src_col + 2}
             for gap_col in gap_cols:
                 if gap_col >= 0 and gap_col in layout.col_widths:
                     cur = layout.col_widths[gap_col]
-                    layout.col_widths[gap_col] = max(cur, label_len + 1)
+                    layout.col_widths[gap_col] = max(cur, label_len // 2 + 2 if inline else label_len + 1)
 
     # For vertical flow: when multiple labeled edges leave the same source,
     # ensure the gap row is tall enough for all labels with spacing.

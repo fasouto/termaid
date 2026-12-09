@@ -182,12 +182,16 @@ def compute_layout(
     max_label_width: int | None = None,
     extra_gaps: dict[int, int] | None = None,
     min_lanes: dict[int, int] | None = None,
+    *,
+    inline_labels: bool = True,
 ) -> GridLayout:
     """Compute the grid layout for a graph.
 
     ``extra_gaps`` adds grid cells between layers, by gap index, on top of
     the ones crossing edges get. ``min_lanes`` sets the least size, in
     characters, of grid rows (LR) or columns (TD) across the flow.
+    ``inline_labels`` leaves room for edge labels written into their lines
+    rather than beside them.
     """
     gap = max(gap, 1)  # minimum 1 for arrow visibility
     # Lazy imports to avoid circular references at module load time
@@ -245,7 +249,7 @@ def compute_layout(
     place_nodes(graph, layout, layer_order, direction, gap_expansions)
 
     # Step 4: Compute column widths and row heights (with word wrapping)
-    compute_sizes(graph, layout, padding_x, padding_y, gap, max_label_width)
+    compute_sizes(graph, layout, padding_x, padding_y, gap, max_label_width, inline_labels)
 
     lane_sizes = layout.col_widths if direction.is_vertical else layout.row_heights
     for lane, size in (min_lanes or {}).items():

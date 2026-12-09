@@ -65,6 +65,7 @@ def layout_and_route(
     padding_y: int,
     gap: int,
     max_label_width: int | None,
+    inline_labels: bool = True,
 ) -> tuple[GridLayout, list[RoutedEdge]]:
     """Lay out the graph and route its edges.
 
@@ -73,7 +74,7 @@ def layout_and_route(
     crowded routes.
     """
     extra: dict[int, int] = {}
-    layout = compute_layout(graph, padding_x, padding_y, gap, max_label_width)
+    layout = compute_layout(graph, padding_x, padding_y, gap, max_label_width, inline_labels=inline_labels)
     grow_gaps = len(graph.edges) <= _MAX_GAP_EDGES
     routed = route_edges(graph, layout, grow_gaps)
     for _ in range(_MAX_GAP_ROUNDS if grow_gaps else 0):
@@ -81,14 +82,16 @@ def layout_and_route(
         if not crowded:
             break
         grown = {g: extra.get(g, 0) + (g in crowded) for g in extra.keys() | crowded}
-        next_layout = compute_layout(graph, padding_x, padding_y, gap, max_label_width, grown)
+        next_layout = compute_layout(graph, padding_x, padding_y, gap, max_label_width, grown, inline_labels=inline_labels)
         next_routed = route_edges(graph, next_layout)
         if sum(bool(r.crowded) for r in next_routed) >= sum(bool(r.crowded) for r in routed):
             break
         extra, layout, routed = grown, next_layout, next_routed
     lanes = _cramped_arrow_lanes(routed, layout, graph.direction.normalized().is_vertical)
     if lanes:
-        layout = compute_layout(graph, padding_x, padding_y, gap, max_label_width, extra, lanes)
+        layout = compute_layout(
+            graph, padding_x, padding_y, gap, max_label_width, extra, lanes, inline_labels=inline_labels,
+        )
         routed = route_edges(graph, layout)
     return layout, routed
 

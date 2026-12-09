@@ -20,7 +20,7 @@ from ..layout.notes import NOTE_GAP, note_on_right, note_size
 from ..routing.router import AttachDir, RoutedEdge, layout_and_route
 from .canvas import Canvas
 from ..utils import display_width, truncate_to_width
-from .charset import ASCII, CharSet, UNICODE, default_charset
+from .charset import CharSet, default_charset
 from .shapes import SHAPE_RENDERERS, draw_rectangle
 
 
@@ -31,7 +31,7 @@ def render_graph(
     padding_y: int = 0,
     rounded_edges: bool = True,
     gap: int = 4,
-    inline_edge_labels: bool = False,
+    inline_edge_labels: bool = True,
     max_label_width: int | None = None,
 ) -> str:
     """Render a graph to a string.
@@ -43,7 +43,7 @@ def render_graph(
         padding_y: Vertical padding inside node boxes (default: 0)
         rounded_edges: Use rounded corners on edge turns (╭╮╰╯ vs ┌┐└┘)
         gap: Space between nodes (default: 4)
-        inline_edge_labels: Attach labels directly to their edge segments
+        inline_edge_labels: Write labels into a gap of their own lines (default)
         max_label_width: Wrap node labels wider than this (default: 20)
 
     Returns:
@@ -66,7 +66,7 @@ def render_graph_canvas(
     padding_y: int = 0,
     rounded_edges: bool = True,
     gap: int = 4,
-    inline_edge_labels: bool = False,
+    inline_edge_labels: bool = True,
     max_label_width: int | None = None,
     cs: CharSet | None = None,
 ) -> Canvas | None:
@@ -79,7 +79,7 @@ def render_graph_canvas(
 
     cs = cs or default_charset(use_ascii)
 
-    layout, routed = layout_and_route(graph, padding_x, padding_y, gap, max_label_width)
+    layout, routed = layout_and_route(graph, padding_x, padding_y, gap, max_label_width, inline_edge_labels)
     notes = _place_notes(graph, layout, routed)
     if graph.direction.is_reversed:
         _mirror(layout, routed, notes, vertical=graph.direction.is_vertical)
@@ -121,6 +121,7 @@ def render_graph_canvas(
 
 def layout_width(
     graph: Graph, padding_x: int, padding_y: int, gap: int, max_label_width: int | None,
+    inline_edge_labels: bool = True,
 ) -> int:
     """Columns a drawing of *graph* takes at least, from its layout alone.
 
@@ -128,7 +129,7 @@ def layout_width(
     routing and labels only add columns. RL turns the drawing around, so
     there the box nearest the left edge ends up against the right one.
     """
-    layout = compute_layout(graph, padding_x, padding_y, gap, max_label_width)
+    layout = compute_layout(graph, padding_x, padding_y, gap, max_label_width, inline_labels=inline_edge_labels)
     lefts = [p.draw_x for p in layout.placements.values()] + [b.x for b in layout.subgraph_bounds]
     if not lefts:
         return 0
@@ -313,7 +314,7 @@ def _style_markdown_label(canvas: Canvas, node: Node, p: NodePlacement) -> None:
 def _draw_edges(
     canvas: Canvas, graph: Graph, layout: GridLayout, routed: list[RoutedEdge], cs: CharSet,
     rounded_edges: bool = True,
-    inline_edge_labels: bool = False,
+    inline_edge_labels: bool = True,
 ) -> None:
     """Draw all edge lines, corners, arrows, and labels.
 
@@ -417,13 +418,16 @@ def _draw_edges(
 
     # Pass 2: edge labels (on top of all edge lines)
     placed_labels: list[tuple[int, int, int]] = []  # (row, col_start, col_end)
+    shared: set[tuple[int, int]] = set()
+    if inline_edge_labels:
+        seen: set[tuple[int, int]] = set()
+        for re in routed:
+            cells = _path_cells(re.draw_path)
+            shared |= cells & seen
+            seen |= cells
     for re in routed:
         if re.label and len(re.draw_path) >= 2:
-            _draw_edge_label(
-                canvas, re, placed_labels,
-                inline=inline_edge_labels,
-                cs=cs,
-            )
+            _draw_edge_label(canvas, re, placed_labels, inline=inline_edge_labels, shared=shared)
 
 
 def _edge_line_chars(style: EdgeStyle, cs: CharSet) -> tuple[str, str]:
@@ -692,9 +696,6 @@ def _try_place_on_segment(
     prev_point: tuple[int, int] | None = None,
     prefer_left: bool = False,
     bias_target: bool = False,
-    inline: bool = False,
-    use_ascii: bool = False,
-    leader_char: str = "─",
     rules: _LabelRules = _LabelRules(),
 ) -> bool:
     """Try to place a label on a specific segment. Returns True if placed.
@@ -728,34 +729,6 @@ def _try_place_on_segment(
                 # Place label on the side the turn came from (inner side of the branch)
                 prefer_left = px > x1  # came from right → prefer left
 
-        if inline:
-            label = lines[0]
-            right_label = f"+-{label}" if use_ascii else f"├{leader_char}{label}"
-            left_label = f"{label}-+" if use_ascii else f"{label}{leader_char}┤"
-            sides = [
-                (mid_y, x1, [right_label]),
-                (mid_y, x1 - display_width(left_label) + 1, [left_label]),
-            ]
-            if prefer_left:
-                sides.reverse()
-
-            for row, col, anchored_label in sides:
-                if _try_place_label(
-                    canvas, row, col, anchored_label, placed_labels, rules,
-                ):
-                    return True
-            for offset in range(1, 4):
-                for row, col, anchored_label in sides:
-                    if _try_place_label(
-                        canvas, row - offset, col, anchored_label, placed_labels, rules,
-                    ):
-                        return True
-                    if _try_place_label(
-                        canvas, row + offset, col, anchored_label, placed_labels, rules,
-                    ):
-                        return True
-            return False
-
         # A block is centred on mid_y without starting on the segment's end
         # row; a single line sits on mid_y.
         top = max(lo + 1, mid_y - label_rows // 2)
@@ -782,16 +755,11 @@ def _try_place_on_segment(
         return False
 
     if y1 == y2:
-        # Horizontal segment — center inline labels on the edge, otherwise
-        # place labels above or below it.
+        # Horizontal segment: place the label above or below it.
         seg_len = abs(x2 - x1)
         if seg_len >= label_len + 2:
             mid = (min(x1, x2) + max(x1, x2)) // 2
             start = mid - label_len // 2
-            if inline:
-                return _try_place_label(
-                    canvas, y1, start, lines, placed_labels, rules,
-                )
             if _try_place_label(canvas, y1 - label_rows, start, lines, placed_labels, rules):
                 return True
             if _try_place_label(canvas, y1 + 1, start, lines, placed_labels, rules):
@@ -846,28 +814,87 @@ def _place_across_own_line(
     return False
 
 
+def _place_in_own_line(
+    canvas: Canvas, re: RoutedEdge, order: list[int], lines: list[str],
+    placed_labels: list[tuple[int, int, int]], shared: set[tuple[int, int]],
+) -> bool:
+    """Write the label into a gap of its own line, so the line breaks for
+    it and runs on at both ends: ``──yes──►`` across, the label centred on
+    the line down. It keeps off the line's corners and arrowheads and off
+    cells other edges also use, keeps a line cell on each side, and down
+    a line a blank cell either side. A label of several lines goes only
+    into an up-and-down line.
+    """
+    path = re.draw_path
+    width = _block_width(lines)
+    keep = shared | _arrow_cells(re) | set(path)
+    rules = _LabelRules(may_cover=_path_cells(path) - keep, share_rows=True)
+    block = [
+        " " * ((width - display_width(line)) // 2) + line
+        + " " * (width - display_width(line) - (width - display_width(line)) // 2)
+        for line in lines
+    ]
+    for i in order:
+        (x1, y1), (x2, y2) = path[i], path[i + 1]
+        if x1 == x2:
+            lo, hi = min(y1, y2), max(y1, y2)
+            # A line cell must show on each side; an arrowhead counts.
+            first, last = lo + 2, hi - 1 - len(lines)
+            mid = (lo + hi - len(lines) + 1) // 2
+            spots = [(row, x1 - width // 2) for row in sorted(range(first, last + 1), key=lambda r: abs(r - mid))]
+        elif len(lines) == 1:
+            lo, hi = min(x1, x2), max(x1, x2)
+            first, last = lo + 2, hi - 1 - width
+            mid = (lo + hi - width + 1) // 2
+            spots = [(y1, col) for col in sorted(range(first, last + 1), key=lambda c: abs(c - mid))]
+        else:
+            continue
+        for row, col in spots:
+            if x1 == x2:
+                step = (0, 1 if y2 > y1 else -1)
+                start, end = (x1, row), (x1, row + len(lines) - 1)
+                # Blank on both sides, so it reads as no neighbour's text.
+                clear = all(
+                    canvas.get(r, c) == " "
+                    for r in range(row, row + len(lines)) for c in (col - 1, col + width)
+                )
+            else:
+                step = (1 if x2 > x1 else -1, 0)
+                start, end = (col, row), (col + width - 1, row)
+                clear = True
+            if step[0] + step[1] < 0:
+                start, end = end, start
+            ahead = (end[0] + step[0], end[1] + step[1])
+            behind = (start[0] - step[0], start[1] - step[1])
+            beyond = (behind[0] - step[0], behind[1] - step[1])
+            # Toward the target its own line or arrowhead follows. Toward
+            # the source a line it shares will do, as below a junction,
+            # but not one that only crosses it there.
+            ends_clear = ahead not in shared and (behind not in shared or beyond in shared)
+            if clear and ends_clear and _try_place_label(canvas, row, col, block, placed_labels, rules):
+                return True
+    return False
+
+
 def _draw_edge_label(
     canvas: Canvas, re: RoutedEdge,
     placed_labels: list[tuple[int, int, int]],
     *,
     inline: bool = False,
-    cs: CharSet = UNICODE,
+    shared: set[tuple[int, int]] = frozenset(),
 ) -> None:
     """Draw an edge label on the best segment of the path.
 
     Prefers segments after the last turn (the unique part of the edge path)
     so labels appear on the branch, not on a shared trunk.
     Uses collision detection to avoid overlapping previously placed labels.
+    *inline* puts the label in a gap of its own line first; *shared* are
+    the cells other edges also draw on, which it must leave alone.
     """
     if not re.label:
         return
     lines = re.label.split("\n")
-    inline = inline and len(lines) == 1
-
     path = re.draw_path
-    leader_char = _edge_line_chars(
-        re.edge.style, cs,
-    )[0]
 
     # Build segment list ordered by preference: post-turn segments first,
     # then remaining segments in reverse order (end segments are more unique)
@@ -895,6 +922,9 @@ def _draw_edge_label(
     # so the label doesn't land on the same row as sibling edges' turns
     is_straight = last_turn < 0
 
+    if inline and _place_in_own_line(canvas, re, preferred + remaining, lines, placed_labels, shared):
+        return
+
     # Try preferred segments first, then remaining. A spot that covers
     # another edge's line cuts that edge, so take one only when no clean
     # spot exists, even on a row another label already uses or over a run
@@ -921,20 +951,9 @@ def _draw_edge_label(
                 prev_point=prev,
                 prefer_left=is_straight,
                 bias_target=is_straight,
-                inline=inline,
-                use_ascii=cs is ASCII,
-                leader_char=leader_char,
                 rules=rules,
             ):
                 return
-
-    if inline:
-        _draw_edge_label(
-            canvas, re, placed_labels,
-            inline=False,
-            cs=cs,
-        )
-        return
 
     # Force place by the middle of the path's middle segment: right of it,
     # centred on it or left of it, a few rows up or down when a box or
