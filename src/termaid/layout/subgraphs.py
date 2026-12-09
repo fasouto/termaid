@@ -12,10 +12,118 @@ from .grid import (
     SG_BORDER_PAD,
     SG_GAP_PER_LEVEL,
     SG_LABEL_HEIGHT,
+    STRIDE,
     AttachDir,
+    Divider,
+    GridCoord,
     GridLayout,
     SubgraphBounds,
 )
+from .layers import region_members
+
+
+def part_regions(graph: Graph, layout: GridLayout, apart: bool) -> None:
+    """Find where a divider runs between each two concurrent regions of a
+    composite state, into ``layout.dividers``.
+
+    Regions on layers of their own are parted along the gap between their
+    layers. Regions on shared layers lie side by side, in order, and are
+    parted along the gap lane past the first one's nodes, and nodes of
+    the next regions that reach into it move past it. When *apart*, the
+    divider takes a lane of its own, a node's width further on, so the
+    gap lanes each side stay free for the regions' lines.
+    """
+    vertical = graph.direction.is_vertical
+    for sg_id, region_of in region_members(graph).items():
+        count = max(region_of.values()) + 1
+        for k in range(count - 1):
+            before = {n for n, r in region_of.items() if r <= k and n in layout.placements}
+            after = {n for n, r in region_of.items() if r > k and n in layout.placements}
+            here = [layout.placements[n].grid for n in before if region_of[n] == k]
+            then = [layout.placements[n].grid for n in after if region_of[n] == k + 1]
+            if not here or not then:
+                continue
+            flows = [g.row if vertical else g.col for g in here]
+            next_flows = [g.row if vertical else g.col for g in then]
+            if max(flows) < min(next_flows) or max(next_flows) < min(flows):
+                upper = max(flows) if max(flows) < min(next_flows) else max(next_flows)
+                layout.dividers.append(Divider(sg_id, not vertical, upper + 2, before, after))
+                continue
+            last = max(g.col if vertical else g.row for g in here)
+            if apart:
+                _move_past(graph, layout, sg_id, after, last + 2 * STRIDE)
+                layout.dividers.append(Divider(sg_id, vertical, last + STRIDE, before, after, own_slot=True))
+            else:
+                _move_past(graph, layout, sg_id, after, last + STRIDE)
+                layout.dividers.append(Divider(sg_id, vertical, last + 2, before, after))
+
+
+def crossed_dividers(layout: GridLayout, lines: list[tuple[str, str, set[tuple[int, int]]]]) -> bool:
+    """Whether a line, given by its ends and grid cells, runs on a divider
+    it has no reason to cross."""
+    for before, after, cells in divider_walls(layout):
+        for source, target, occupied in lines:
+            ends = {source, target}
+            if not (ends & before and ends & after) and occupied & cells:
+                return True
+    return False
+
+
+def _move_past(graph: Graph, layout: GridLayout, sg_id: str, after: set[str], least: int) -> None:
+    """Move the nodes of *after* across the flow so none sits before
+    *least*, as far in each layer, and the nodes past the subgraph in its
+    layers as far as its box grows, so they stay clear of it."""
+    vertical = graph.direction.is_vertical
+    members: set[str] = set()
+    _gather_all_nodes(graph.find_subgraph_by_id(sg_id), members)
+    layers: dict[int, list[str]] = {}
+    for nid, p in layout.placements.items():
+        layers.setdefault(p.grid.row if vertical else p.grid.col, []).append(nid)
+
+    def across(nid: str) -> int:
+        g = layout.placements[nid].grid
+        return g.col if vertical else g.row
+
+    moves: dict[str, int] = {}
+    for nids in layers.values():
+        firsts = [across(n) for n in nids if n in after]
+        if firsts and least > min(firsts):
+            moves.update((n, least - min(firsts)) for n in nids if n in after)
+    if not moves:
+        return
+    present = [n for n in members if n in layout.placements]
+    grown = max(across(n) + moves.get(n, 0) for n in present) - max(across(n) for n in present)
+    for nids in layers.values():
+        inside = [across(n) for n in nids if n in members]
+        if inside and grown:
+            moves.update((n, grown) for n in nids if n not in members and across(n) > max(inside))
+    for nid, shift in moves.items():
+        g = layout.placements[nid].grid
+        layout.placements[nid].grid = GridCoord(g.col + shift, g.row) if vertical else GridCoord(g.col, g.row + shift)
+    layout.grid_occupied = {
+        (p.grid.col + dc, p.grid.row + dr): nid
+        for nid, p in layout.placements.items() for dc in (-1, 0, 1) for dr in (-1, 0, 1)
+    }
+
+
+def divider_walls(layout: GridLayout) -> list[tuple[set[str], set[str], set[tuple[int, int]]]]:
+    """The grid cells each divider covers, border to border, with the
+    nodes on each side of it: only a transition between the two sides
+    crosses it."""
+    boxes = {sb.subgraph.id: sb for sb in layout.subgraph_bounds}
+    walls = []
+    for d in layout.dividers:
+        sb = boxes[d.subgraph_id]
+        lo, hi = (sb.y, sb.y + sb.height - 1) if d.upright else (sb.x, sb.x + sb.width - 1)
+        sizes = layout.row_heights if d.upright else layout.col_widths
+        cells, start, lane = set(), layout.offset_y if d.upright else layout.offset_x, 0
+        while start <= hi:
+            end = start + sizes.get(lane, 1) - 1
+            if end >= lo:
+                cells.add((d.lane, lane) if d.upright else (lane, d.lane))
+            start, lane = end + 1, lane + 1
+        walls.append((d.before, d.after, cells))
+    return walls
 
 
 def expand_gaps_for_subgraphs(
@@ -212,10 +320,14 @@ def compute_subgraph_bounds(
 
         content_width = int(max_x - min_x) + SG_BORDER_PAD * 2
         label_width = display_width(sg.label) + 4
-        if sg.label and sg.id in crossings:
+        dividers = [
+            (d.upright, layout.grid_to_draw_center(d.lane, 0)[0] if d.upright else layout.grid_to_draw_center(0, d.lane)[1])
+            for d in layout.dividers if d.subgraph_id == sg.id
+        ]
+        cuts = crossings.get(sg.id, []) + [at for upright, at in dividers if upright]
+        if sg.label and cuts:
             label_width = _width_for_crossed_title(
-                int(min_x) - SG_BORDER_PAD, max(content_width, label_width),
-                display_width(sg.label), crossings[sg.id],
+                int(min_x) - SG_BORDER_PAD, max(content_width, label_width), display_width(sg.label), cuts,
             )
         final_width = max(content_width, min(label_width, title_caps.get(sg.id, label_width)))
 
@@ -228,6 +340,7 @@ def compute_subgraph_bounds(
             height=int(max_y - min_y) + SG_BORDER_PAD * 2 + SG_LABEL_HEIGHT * (not title_below),
             content_width=content_width,
             title_below=title_below,
+            dividers=dividers,
         )
         return bounds
 
@@ -360,8 +473,9 @@ def drawn_title_cuts(
                 drawn[sb.subgraph.id] = cuts
             base = max(sb.content_width, display_width(sb.subgraph.label) + 4)
             need = display_width(sb.subgraph.label)
-            wanted = _width_for_crossed_title(x, base, need, cuts)
-            foreseen = _width_for_crossed_title(x, base, need, layout.title_cuts.get(sb.subgraph.id, []))
+            parts = [at - shift for upright, at in sb.dividers if upright]
+            wanted = _width_for_crossed_title(x, base, need, cuts + parts)
+            foreseen = _width_for_crossed_title(x, base, need, layout.title_cuts.get(sb.subgraph.id, []) + parts)
             # A box narrower than its title asked for stops short of a
             # neighbour, and stays so for any width past that.
             capped = sb.width < foreseen and sb.width <= wanted

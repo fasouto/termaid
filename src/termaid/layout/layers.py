@@ -612,7 +612,45 @@ def order_layers(graph: Graph, layers: dict[str, int]) -> list[list[str]]:
 
     if graph.subgraphs:
         layer_lists = [_group_subgraph_members(graph, layer) for layer in layer_lists]
+        for region_of in region_members(graph).values():
+            for layer in layer_lists:
+                at = [i for i, nid in enumerate(layer) if nid in region_of]
+                ordered = sorted((layer[i] for i in at), key=region_of.__getitem__)
+                for i, nid in zip(at, ordered):
+                    layer[i] = nid
     return layer_lists
+
+
+def region_members(graph: Graph) -> dict[str, dict[str, int]]:
+    """For each composite state parted into concurrent regions, by id, the
+    region each of its nodes is in, nested ones included, counted from 0.
+    Regions with no nodes are not counted."""
+    result: dict[str, dict[str, int]] = {}
+    todo = list(graph.subgraphs)
+    while todo:
+        sg = todo.pop()
+        todo.extend(sg.children)
+        if len(sg.regions) < 2:
+            continue
+        children = {child.id: child for child in sg.children}
+        region_of: dict[str, int] = {}
+        for ids in sg.regions:
+            nodes: list[str] = []
+            for member in ids:
+                if member in children:
+                    stack = [children[member]]
+                    while stack:
+                        inner = stack.pop()
+                        nodes += inner.node_ids
+                        stack.extend(inner.children)
+                elif member in graph.nodes:
+                    nodes.append(member)
+            if nodes:
+                count = len(set(region_of.values()))
+                region_of.update((nid, count) for nid in nodes if nid not in region_of)
+        if len(set(region_of.values())) > 1:
+            result[sg.id] = region_of
+    return result
 
 
 def _group_subgraph_members(graph: Graph, layer: list[str]) -> list[str]:

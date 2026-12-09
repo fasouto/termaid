@@ -72,6 +72,7 @@ def adjust_for_negative_bounds(layout: GridLayout) -> None:
     for sb in layout.subgraph_bounds:
         sb.x += dx
         sb.y += dy
+        sb.dividers = [(upright, at + (dx if upright else dy)) for upright, at in sb.dividers]
 
     layout.offset_x += dx
     layout.offset_y += dy

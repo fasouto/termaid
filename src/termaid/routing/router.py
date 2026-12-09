@@ -15,7 +15,7 @@ from ..layout.grid import (
     SG_BORDER_PAD, AttachDir, GridLayout, NodePlacement, SubgraphBounds, compute_layout,
 )
 from ..layout.layers import BusKey, bus_edges, joins_own_member
-from ..layout.subgraphs import drawn_title_cuts, grew_for_crossing, lanes_past_boxes
+from ..layout.subgraphs import crossed_dividers, divider_walls, drawn_title_cuts, grew_for_crossing, lanes_past_boxes
 from ..layout.sides import (
     attach_sides, edge_flows, loop_lane, loop_reach, parallel_edges, parallel_offsets, self_loops,
 )
@@ -145,6 +145,15 @@ def _layout_and_route(
             graph, padding_x, padding_y, gap, max_label_width, extra, lanes, inline_labels=inline_labels,
         )
         routed = route_edges(graph, layout)
+    # A line with no reason to cross a divider between concurrent regions
+    # ran on it, for want of a lane: the divider gets a lane of its own.
+    apart = crossed_dividers(layout, [(re.edge.source, re.edge.target, re.occupied_cells) for re in routed])
+    if apart:
+        layout = compute_layout(
+            graph, padding_x, padding_y, gap, max_label_width, extra, lanes,
+            inline_labels=inline_labels, regions_apart=True,
+        )
+        routed = route_edges(graph, layout)
     # Boxes were made wide for their titles where lines were foreseen to
     # cross the title rows; where the routes cross elsewhere, they are made
     # again for where the lines are.
@@ -155,7 +164,7 @@ def _layout_and_route(
             break
         layout = compute_layout(
             graph, padding_x, padding_y, gap, max_label_width, extra, lanes,
-            inline_labels=inline_labels, title_cuts=cuts,
+            inline_labels=inline_labels, title_cuts=cuts, regions_apart=apart,
         )
         routed = route_edges(graph, layout)
     return layout, routed
@@ -229,6 +238,7 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
     # in a subgraph should avoid routing through its box.
     sg_regions = _compute_sg_regions(layout, sg_bounds)
     walls = _title_walls(graph, layout, sg_regions)
+    dividers = divider_walls(layout)
     facing_homes: list[tuple[RoutedEdge, set[str]]] = []
 
     endpoints = [_resolve_endpoints(edge, layout, sg_bounds) for edge in graph.edges]
@@ -305,6 +315,10 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
         bus = bus_cells.setdefault(key, _BusCells()) if key else _BusCells()
         for inside, cells in walls.values():
             if edge.source not in inside and edge.target not in inside:
+                blocked = blocked | cells
+        for before, after, cells in dividers:
+            ends = {edge.source, edge.target}
+            if not (ends & before and ends & after):
                 blocked = blocked | cells
         re = _route_edge(
             edge, src, tgt, layout, flows[i], (shared - bus.branches) | forbidden,
