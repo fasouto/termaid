@@ -7,11 +7,12 @@ from __future__ import annotations
 
 from ..graph.model import Direction, Graph, Subgraph
 from ..utils import display_width
-from .placement import loop_reach, self_loops
+from .sides import loop_depth, loop_reach, self_loops
 from .grid import (
     SG_BORDER_PAD,
     SG_GAP_PER_LEVEL,
     SG_LABEL_HEIGHT,
+    AttachDir,
     GridLayout,
     SubgraphBounds,
 )
@@ -132,7 +133,6 @@ def compute_subgraph_bounds(
     """
     title_caps = title_caps or {}
     loops = self_loops(graph)
-    vertical = graph.direction.normalized().is_vertical
 
     def _compute(sg: Subgraph) -> SubgraphBounds | None:
         # Recursively compute children first
@@ -175,14 +175,19 @@ def compute_subgraph_bounds(
             return None
 
         # A node's loops run out beside its box, inside the subgraph.
-        for nid, node_loops in loops.items():
-            p = layout.placements.get(nid)
-            if p is None or nid not in all_node_ids:
+        for nid, side in layout.loop_sides.items():
+            p = layout.placements[nid]
+            if nid not in all_node_ids:
                 continue
-            if vertical:
-                max_x = max(max_x, p.draw_x + p.draw_width + max(loop_reach(e) for e in node_loops))
+            depth = max(loop_depth(e, side) for e in loops[nid])
+            if side is AttachDir.RIGHT:
+                max_x = max(max_x, p.draw_x + p.draw_width + depth)
+            elif side is AttachDir.LEFT:
+                min_x = min(min_x, p.draw_x - depth)
+            elif side is AttachDir.BOTTOM:
+                max_y = max(max_y, p.draw_y + p.draw_height + depth)
             else:
-                max_y = max(max_y, p.draw_y + p.draw_height + 2)
+                min_y = min(min_y, p.draw_y - depth)
 
         # A straight vertical edge inside the box gets its label on the
         # left of its line, so the box holds that label as content.

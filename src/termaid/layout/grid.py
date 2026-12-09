@@ -28,6 +28,7 @@ Submodules
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import Enum, auto
 
 from ..graph.model import Direction, Graph, Subgraph
 
@@ -50,6 +51,14 @@ SG_GAP_PER_LEVEL = SG_BORDER_PAD + SG_LABEL_HEIGHT + 1  # Gap per nesting level
 # ---------------------------------------------------------------------------
 # Data classes
 # ---------------------------------------------------------------------------
+
+class AttachDir(Enum):
+    """A side of a box, where an edge leaves or arrives."""
+    TOP = auto()
+    BOTTOM = auto()
+    LEFT = auto()
+    RIGHT = auto()
+
 
 @dataclass
 class GridCoord:
@@ -103,6 +112,10 @@ class GridLayout:
     layer_coords: list[int] = field(default_factory=list)
     # Width and height each node's label needs inside its border
     label_sizes: dict[str, tuple[int, int]] = field(default_factory=dict)
+    # The edge ends each side of each box takes, as (edge index, arriving)
+    side_ends: dict[tuple[str, AttachDir], list[tuple[int, bool]]] = field(default_factory=dict)
+    # The side of its box each node's loops (A --> A) run out from
+    loop_sides: dict[str, AttachDir] = field(default_factory=dict)
 
     def is_free(self, col: int, row: int, exclude: set[str] | None = None) -> bool:
         """Check if a grid cell is not occupied by any node's 3x3 block."""
@@ -184,7 +197,6 @@ def compute_layout(
     min_lanes: dict[int, int] | None = None,
     *,
     inline_labels: bool = True,
-    min_boxes: dict[str, tuple[int, int]] | None = None,
 ) -> GridLayout:
     """Compute the grid layout for a graph.
 
@@ -192,8 +204,7 @@ def compute_layout(
     the ones crossing edges get. ``min_lanes`` sets the least size, in
     characters, of grid rows (LR) or columns (TD) across the flow.
     ``inline_labels`` leaves room for edge labels written into their lines
-    rather than beside them. ``min_boxes`` sets the least inner width and
-    height of a node's box, by node id.
+    rather than beside them.
     """
     gap = max(gap, 1)  # minimum 1 for arrow visibility
     # Lazy imports to avoid circular references at module load time
@@ -251,7 +262,7 @@ def compute_layout(
     place_nodes(graph, layout, layer_order, direction, gap_expansions)
 
     # Step 4: Compute column widths and row heights (with word wrapping)
-    compute_sizes(graph, layout, padding_x, padding_y, gap, max_label_width, inline_labels, min_boxes)
+    compute_sizes(graph, layout, padding_x, padding_y, gap, max_label_width, inline_labels)
 
     lane_sizes = layout.col_widths if direction.is_vertical else layout.row_heights
     for lane, size in (min_lanes or {}).items():

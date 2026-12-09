@@ -1,0 +1,133 @@
+"""A drawing is wrong when something is written on cells that belong to
+something else: a loop on another edge's lane, a label on another edge's
+line, an arrival on another edge's slot."""
+from __future__ import annotations
+
+import termaid.routing.router as router
+from termaid import render
+
+
+class TestOneCountOfSideEnds:
+    def test_a_labelled_fan_in_is_laid_out_and_routed_once(self, monkeypatch):
+        calls: list[int] = []
+        route = router.route_edges
+
+        def counted(*args, **kwargs):
+            calls.append(1)
+            return route(*args, **kwargs)
+
+        monkeypatch.setattr(router, "route_edges", counted)
+        out = render("graph LR\nA-->|yes|C\nB-->|no|C")
+        assert len(calls) == 1, out
+        assert out.count("►") == 2, out
+
+
+SIDES = "│├┤┃"
+
+
+def box_of(rows: list[str], label: str) -> tuple[int, int, int, int]:
+    """Top row, bottom row, left column and right column of the box whose
+    label is *label*."""
+    mid = next(i for i, r in enumerate(rows) if f" {label} " in r)
+    at = rows[mid].index(f" {label} ")
+    left = max(c for c in range(at) if rows[mid][c] in SIDES)
+    right = min(c for c in range(at + len(label), len(rows[mid])) if rows[mid][c] in SIDES)
+
+    def cell(r: int, c: int) -> str:
+        return rows[r][c] if 0 <= r < len(rows) and c < len(rows[r]) else " "
+
+    top = max(r for r in range(mid) if cell(r, left) in "┌╭")
+    bottom = min(r for r in range(mid, len(rows)) if cell(r, left) in "└╰")
+    return top, bottom, left, right
+
+
+def arrowheads_into(out: str, label: str) -> int:
+    """Arrowheads that point into the box whose label is *label*."""
+    rows = out.splitlines()
+    top, bottom, left, right = box_of(rows, label)
+
+    def cell(r: int, c: int) -> str:
+        return rows[r][c] if 0 <= r < len(rows) and 0 <= c < len(rows[r]) else " "
+
+    return (
+        sum(cell(top - 1, c) == "▼" for c in range(left, right + 1))
+        + sum(cell(bottom + 1, c) == "▲" for c in range(left, right + 1))
+        + sum(cell(r, left - 1) == "►" for r in range(top, bottom + 1))
+        + sum(cell(r, right + 1) == "◄" for r in range(top, bottom + 1))
+    )
+
+
+class TestALoopIsALoopOfItsOwn:
+    def test_a_loop_beside_a_back_edge_is_drawn_in_lr(self):
+        out = render("flowchart LR\n    A[Retry later] -->|yes| B[Send]\n    B --> B\n    B --> A")
+        # The arrival from A, and the loop's own arrowhead.
+        assert arrowheads_into(out, "Send") == 2, out
+        assert arrowheads_into(out, "Retry later") == 1, out
+
+    def test_a_back_edge_does_not_grow_out_of_a_loop(self):
+        out = render(
+            "stateDiagram-v2\n    [*] --> Idle\n    Idle --> Running : start\n"
+            "    Running --> Running : tick\n    Running --> Idle : stop"
+        )
+        assert arrowheads_into(out, "Running") == 2, out
+        assert "┼" not in out and "┴" not in out, out
+
+    def test_a_loop_and_a_back_edge_in_td_keep_apart(self):
+        out = render("graph TD\nA-->B\nB-->B\nB-->A\nB-->C")
+        assert arrowheads_into(out, "B") == 2, out
+        assert "┼" not in out and "┴" not in out, out
+
+
+VERTICAL = "│┃║╎┆┊┇┋╏▲▼├┤┼┬┴╭╮╰╯┌┐└┘"
+
+
+def lines_cut_by(out: str, label: str) -> list[int]:
+    """Columns where the row holding *label* breaks a line that runs on
+    above and below it."""
+    rows = out.splitlines()
+    r = next(i for i, row in enumerate(rows) if label in row)
+    start = rows[r].index(label)
+
+    def cell(i: int, c: int) -> str:
+        return rows[i][c] if 0 <= i < len(rows) and c < len(rows[i]) else " "
+
+    return [
+        c for c in range(start, start + len(label))
+        if cell(r - 1, c) in VERTICAL and cell(r + 1, c) in VERTICAL
+    ]
+
+
+class TestALabelOnlyOnItsOwnLine:
+    def test_a_label_covers_no_other_edge(self):
+        out = render("flowchart TD\n    n2 -->|check stock levels| n3\n    n2 ==> n4\n    n3 --- n2")
+        assert lines_cut_by(out, "check stock levels") == [], out
+        # The thick edge keeps its run across to n4.
+        assert "━" in out, out
+
+
+class TestArrivalsKeepTheOrderOfTheirSources:
+    def test_lr_an_edge_from_below_arrives_below_the_straight_one(self):
+        out = render("flowchart LR\n    A-->|yes|C\n    B-->|no|C")
+        rows = out.splitlines()
+        assert "┼" not in out, out
+        a_row = next(i for i, r in enumerate(rows) if " A " in r)
+        # The straight edge keeps its slot in line with A, its label on it.
+        assert "yes" in rows[a_row] and "►" in rows[a_row], out
+        arrows = [i for i, r in enumerate(rows) if "►" in r]
+        assert len(arrows) == 2 and arrows[1] > a_row, out
+
+
+class TestParallelLabelledEdges:
+    def test_three_labelled_edges_between_one_pair_get_three_readable_lanes(self):
+        for direction in ("LR", "TD"):
+            out = render(f"flowchart {direction}\n    A -->|ok| B\n    A -->|error| B\n    A -->|timeout| B")
+            assert arrowheads_into(out, "B") == 3, out
+            for label in ("ok", "error", "timeout"):
+                assert label in out, out
+                # Written into its own line at most, never across another.
+                assert len(lines_cut_by(out, label)) <= 1, out
+            if direction == "LR":
+                # Each label sits in its own lane, the row of its arrowhead.
+                for label in ("ok", "error", "timeout"):
+                    row = next(r for r in out.splitlines() if label in r)
+                    assert "►" in row, out

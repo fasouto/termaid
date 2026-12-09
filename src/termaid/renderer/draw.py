@@ -420,13 +420,13 @@ def _draw_edges(
 
     # Pass 2: edge labels (on top of all edge lines)
     placed_labels: list[tuple[int, int, int]] = []  # (row, col_start, col_end)
+    # Cells more than one edge draws on: no label may take them.
     shared: set[tuple[int, int]] = set()
-    if inline_edge_labels:
-        seen: set[tuple[int, int]] = set()
-        for re in routed:
-            cells = _path_cells(re.draw_path)
-            shared |= cells & seen
-            seen |= cells
+    seen: set[tuple[int, int]] = set()
+    for re in routed:
+        cells = _path_cells(re.draw_path)
+        shared |= cells & seen
+        seen |= cells
     for re in routed:
         if re.label and len(re.draw_path) >= 2:
             _draw_edge_label(canvas, re, placed_labels, inline=inline_edge_labels, shared=shared)
@@ -580,13 +580,13 @@ _LABEL_GAP = 3
 class _LabelRules:
     """Where an edge label may go.
 
-    may_cover: the (x, y) cells a single line may write over. None lets it
-    write over any unprotected cell, cutting the edges drawn there.
+    may_cover: the (x, y) cells a single line may write over besides blank
+    ones: cells of its own edge's line that no other edge draws on.
     share_rows: a label may sit on a row that already holds another label,
     if at least _LABEL_GAP columns apart so the two never read as one.
     """
 
-    may_cover: set[tuple[int, int]] | None = None
+    may_cover: frozenset[tuple[int, int]] | set[tuple[int, int]] = frozenset()
     share_rows: bool = False
 
 
@@ -608,27 +608,23 @@ def _place_label(
     canvas: Canvas,
     row: int, col: int, lines: list[str],
     placed: list[tuple[int, int, int]],
-    may_cover: set[tuple[int, int]] | None = None,
+    may_cover: frozenset[tuple[int, int]] | set[tuple[int, int]] = frozenset(),
 ) -> bool:
     """Place a label block with its top-left at (row, col) when every
-    character of every line can be written."""
+    character of every line can be written.
+
+    A single line may write over the cells *may_cover* allows; a block of
+    lines (from <br>) only on blank cells."""
     col_end = col + _block_width(lines)
     if col < 0 or row < 0:
         return False
-    # A single line may write over unprotected cells (edge lines) that
-    # may_cover allows. A block of lines (from <br>) must not land on
-    # anything, except in the last-resort pass (may_cover None), where it
-    # crosses edge lines like a single line rather than being dropped.
-    strict = len(lines) > 1 and may_cover is not None
     for target_row in range(row, row + len(lines)):
         for target_col in range(col, col_end):
             if canvas.is_protected(target_row, target_col):
                 return False
             if canvas.get(target_row, target_col) == " ":
                 continue
-            if strict:
-                return False
-            if may_cover is not None and (target_col, target_row) not in may_cover:
+            if len(lines) > 1 or (target_col, target_row) not in may_cover:
                 return False
     # Ensure canvas is large enough for the label
     needed_w = col_end + 1
@@ -778,7 +774,7 @@ def _place_past_turn(
     """Place a label too long for any run of its edge over or under a
     horizontal run, from the run's end on past its turn, on blank cells."""
     width = _block_width(lines)
-    rules = _LabelRules(may_cover=set(), share_rows=True)
+    rules = _LabelRules(share_rows=True)
     for i in order:
         (x1, y1), (x2, y2) = path[i], path[i + 1]
         if y1 != y2 or x1 == x2:
@@ -930,23 +926,12 @@ def _draw_edge_label(
     if inline and _place_in_own_line(canvas, re, preferred + remaining, lines, placed_labels, shared):
         return
 
-    # Try preferred segments first, then remaining. A spot that covers
-    # another edge's line cuts that edge, so take one only when no clean
-    # spot exists, even on a row another label already uses or over a run
-    # shorter than the label.
-    own = _path_cells(path)
-    for rules in (
-        _LabelRules(may_cover=own),
-        _LabelRules(may_cover=own, share_rows=True),
-        _LabelRules(),
-    ):
-        if rules.may_cover is None and (
-            _place_past_turn(canvas, path, preferred + remaining, lines, placed_labels)
-            or _place_across_own_line(
-                canvas, path, preferred + remaining, lines, placed_labels, own - _arrow_cells(re),
-            )
-        ):
-            return
+    # Beside its own line on blank cells, or over cells only its own line
+    # takes, short of its arrowheads; then past a turn, then across its own
+    # line. A label never covers another edge, so the last resort is the
+    # nearest blank room.
+    own = _path_cells(path) - shared - _arrow_cells(re)
+    for rules in (_LabelRules(may_cover=own), _LabelRules(may_cover=own, share_rows=True)):
         for i in preferred + remaining:
             x1, y1 = path[i]
             x2, y2 = path[i + 1]
@@ -959,19 +944,29 @@ def _draw_edge_label(
                 rules=rules,
             ):
                 return
+    if _place_past_turn(canvas, path, preferred + remaining, lines, placed_labels) or _place_across_own_line(
+        canvas, path, preferred + remaining, lines, placed_labels, own,
+    ):
+        return
+    _place_on_blank_cells(canvas, path, lines, placed_labels)
 
-    # Force place by the middle of the path's middle segment: right of it,
-    # centred on it or left of it, a few rows up or down when a box or
-    # border is in the way.
+
+def _place_on_blank_cells(
+    canvas: Canvas, path: list[tuple[int, int]], lines: list[str],
+    placed_labels: list[tuple[int, int, int]],
+) -> None:
+    """Place a label on the blank cells nearest the middle of its edge's
+    middle segment, or past the right edge of the drawing on that row."""
     (x1, y1), (x2, y2) = path[len(path) // 2 - 1], path[len(path) // 2]
     mx, my = (x1 + x2) // 2, (y1 + y2) // 2
     width = _block_width(lines)
-    top = my - len(lines)
     rules = _LabelRules(share_rows=True)
-    for offset in (0, -1, 1, -2, 2, -3, 3):
-        for col in (mx + 1, mx - width // 2, mx - width):
-            if _try_place_label(canvas, top + offset, col, lines, placed_labels, rules):
-                return
+    for reach in range(1, 9):
+        for dy in sorted(range(-reach, reach + 1), key=abs):
+            for col in (mx + 1, mx - width // 2, mx - width, mx + reach, mx - width - reach):
+                if _try_place_label(canvas, my + dy - len(lines) // 2, col, lines, placed_labels, rules):
+                    return
+    _try_place_label(canvas, max(0, my - len(lines) // 2), canvas.width + 1, lines, placed_labels, rules)
 
 
 def _arrow_cells(re: RoutedEdge) -> set[tuple[int, int]]:
