@@ -130,3 +130,24 @@ class TestSelfLoops:
         assert "┼" not in out.split("yes")[0].splitlines()[-1], out
         out = render("graph TD\nA-->B & C\nsubgraph S\nB-->|again|B\nend")
         assert "again─╮ │" in out, out
+
+
+class TestBoxBesideATallerShape:
+    """A plain box sharing a row with a cylinder keeps three rows, with its
+    label on the row its edges leave from."""
+
+    def test_lr(self):
+        rows = lines_of(
+            "flowchart LR\n Dev[Push] --> CI{Tests pass?}\n"
+            " CI -->|yes| Build[Build image]\n Build --> Stage[(Staging)]"
+        )
+        for label in ("Push", "Tests pass?", "Build image"):
+            row = next(r for r in rows if label in r)
+            assert "├" in row, "\n".join(rows)
+        top, bottom = box_rows(rows, "Push")
+        assert bottom - top == 2, "\n".join(rows)
+
+    def test_td(self):
+        rows = lines_of("flowchart TD\nAPI --> Worker\nAPI -->|reads| DB[(Postgres)]\nWorker --> X\nWorker --> Y")
+        top, bottom = box_rows(rows, "Worker")
+        assert bottom - top == 2, "\n".join(rows)
