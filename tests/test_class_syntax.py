@@ -125,3 +125,9 @@ class TestBreaksAndNamespaces:
         )
         assert "BaseShapes" in out
         assert "Triangle" in out and "Rectangle" in out
+
+    def test_namespace_label_is_its_title(self):
+        out = render('classDiagram\n  namespace Auth["Authentication Service"] {\n'
+                     "    class UserService {\n      +login()\n    }\n  }")
+        assert "Authentication Service" in out and "UserService" in out and "+login()" in out
+        assert "Auth[" not in out
