@@ -97,12 +97,49 @@ def lines_cut_by(out: str, label: str) -> list[int]:
     ]
 
 
+def word_cells(out: str, label: str) -> set[tuple[int, int]]:
+    """The cells of each word of *label*, where it is first drawn."""
+    rows = out.splitlines()
+    cells = set()
+    for word in label.split():
+        r = next(i for i, row in enumerate(rows) if word in row)
+        start = rows[r].index(word)
+        cells |= {(r, c) for c in range(start, start + len(word))}
+    return cells
+
+
+def line_up_into(out: str, label: str) -> set[tuple[int, int]]:
+    """The cells of the straight line that comes up into the box whose
+    label is *label*, from its arrowhead down."""
+    rows = out.splitlines()
+    _, bottom, left, right = box_of(rows, label)
+    col = next(c for c in range(left, right + 1) if rows[bottom + 1][c] == "▲")
+    cells, r = set(), bottom + 1
+    while r < len(rows) and col < len(rows[r]) and rows[r][col] in "▲│├┤┼":
+        cells.add((r, col))
+        r += 1
+    return cells
+
+
 class TestALabelOnlyOnItsOwnLine:
     def test_a_label_covers_no_other_edge(self):
         out = render("flowchart TD\n    n2 -->|check stock levels| n3\n    n2 ==> n4\n    n3 --- n2")
-        assert lines_cut_by(out, "check stock levels") == [], out
+        for word in ("check", "stock", "levels"):
+            assert lines_cut_by(out, word) == [], out
         # The thick edge keeps its run across to n4.
         assert "━" in out, out
+
+    def test_a_label_with_no_room_on_its_line_sits_against_it(self):
+        out = render(
+            "flowchart BT\n"
+            '    n0[["Load config"]]\n    n1(("Validate input data"))\n    n2(["Start"])\n    n3{{"Check"}}\n'
+            "    n0 -->|check stock levels| n1\n    n0 --- n2\n    n1 -->|fail| n3\n    n3 -.-> n0"
+        )
+        line = line_up_into(out, "Validate input data")
+        touching = {(r, c + dc) for r, c in line for dc in (1, -1)}
+        # Broken at a word to fit beside the line, each row against it.
+        for word in ("check stock", "levels"):
+            assert word_cells(out, word) & touching, out
 
 
 class TestArrivalsKeepTheOrderOfTheirSources:
@@ -131,3 +168,61 @@ class TestParallelLabelledEdges:
                 for label in ("ok", "error", "timeout"):
                     row = next(r for r in out.splitlines() if label in r)
                     assert "►" in row, out
+
+
+def title_row_cuts(out: str, title: str) -> list[str]:
+    """What the title row holds under each column where an edge crosses the
+    top border of the box whose title starts with *title*."""
+    rows = out.splitlines()
+    row = next(i for i, r in enumerate(rows) if title in r)
+    top = rows[row - 1]
+    left = top.rindex("┌", 0, rows[row].index(title))
+    right = top.index("┐", left)
+    return [rows[row][c] for c in range(left + 1, right) if top[c] in "┼┴"]
+
+
+class TestATitleNeverHidesALine:
+    def test_td_an_edge_into_a_subgraph_stays_visible_on_its_title_row(self):
+        out = render(
+            "flowchart TD\nA[Client] --> B[API]\nsubgraph S1 [Backend services]\nB --> C[(DB)]\nend"
+        )
+        # The title keeps its row, clipped where the line takes its room.
+        assert "Backend" in out, out
+        cuts = title_row_cuts(out, "Backend")
+        assert cuts and all(ch in "│┃┆" for ch in cuts), out
+
+    def test_bt_an_edge_out_of_a_subgraph_stays_visible_on_its_title_row(self):
+        out = render(
+            "flowchart BT\nn1 --> n2\nsubgraph S1 [Group title]\nn2\nend\nn2 -.-> n4"
+        )
+        assert "Grou" in out, out
+        cuts = title_row_cuts(out, "Grou")
+        assert cuts and all(ch in "│┃┆" for ch in cuts), out
+
+    def test_a_styled_title_is_styled_where_it_is_drawn(self):
+        import re
+
+        from termaid import render_styled
+
+        source = (
+            "flowchart TD\nA[Client] --> B[API]\nsubgraph S1 [Backend services]\nB --> C[(DB)]\nend\n"
+            "style S1 fill:#222,color:#f00"
+        )
+        drawn = re.search(r"Backend\S*", render(source)).group()
+        lines = render_styled(source)["lines"]
+        texts = [c["text"] for line in lines for c in line if c["style"] == "subgraphstyle:S1:text"]
+        assert texts == [drawn], lines
+
+    def test_bt_a_subgraph_keeps_no_title_room_on_the_side_without_its_title(self):
+        src = "subgraph S1 [Group title]\nn2\nend\nn1 --> n2\nn2 -.-> n4"
+        heights = []
+        for direction in ("TD", "BT"):
+            out = render(f"flowchart {direction}\n{src}")
+            rows = out.splitlines()
+            _, bottom, _, _ = box_of(rows, "n2")
+            title = next(i for i, r in enumerate(rows) if "Grou" in r)
+            border = next(i for i in range(bottom, len(rows)) if "└" in rows[i][:3])
+            # Below n2 only the row its line needs, as in TD.
+            assert border - bottom == 2, (direction, out)
+            heights.append(border - title)
+        assert heights[1] <= heights[0], heights

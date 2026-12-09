@@ -76,8 +76,14 @@ def expand_gaps_for_subgraphs(
             gap_end = pos2 - 2
             # The borders sit at the ends of the gap, so with several cells
             # the first one keeps room below the upper border and the last
-            # one room above the lower border and its label.
-            sizes = {gap_start: extra // 2 + 1, gap_end: extra}
+            # one room above the lower border and its title. In BT, which
+            # is laid out top down and then turned upside down, the lines
+            # leaving a box need that room past its lower border instead.
+            first, last = extra // 2 + 1, extra
+            if graph.direction is Direction.BT:
+                first, last = last, first
+            sizes = {gap_start: first}
+            sizes[gap_end] = max(sizes.get(gap_end, 0), last)
             for gap, size in sizes.items():
                 if is_vertical:
                     cur = layout.row_heights.get(gap, 1)
@@ -207,13 +213,15 @@ def compute_subgraph_bounds(
         label_width = display_width(sg.label) + 4
         final_width = max(content_width, min(label_width, title_caps.get(sg.id, label_width)))
 
+        title_below = graph.direction is Direction.BT
         bounds = SubgraphBounds(
             subgraph=sg,
             x=int(min_x) - SG_BORDER_PAD,
-            y=int(min_y) - SG_BORDER_PAD - SG_LABEL_HEIGHT,
+            y=int(min_y) - SG_BORDER_PAD - (0 if title_below else SG_LABEL_HEIGHT),
             width=final_width,
-            height=int(max_y - min_y) + SG_BORDER_PAD * 2 + SG_LABEL_HEIGHT,
+            height=int(max_y - min_y) + SG_BORDER_PAD * 2 + SG_LABEL_HEIGHT * (not title_below),
             content_width=content_width,
+            title_below=title_below,
         )
         return bounds
 

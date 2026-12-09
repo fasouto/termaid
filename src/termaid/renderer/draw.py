@@ -11,6 +11,7 @@ Drawing order (back to front):
 """
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass
 
 from ..graph.model import ArrowType, EdgeStyle, Graph, GraphNote, Node
@@ -99,9 +100,11 @@ def render_graph_canvas(
     canvas = Canvas(width, height)
 
     # 1. Draw subgraphs (background layer)
+    titles = _place_titles(layout, routed, cs)
     _draw_subgraph_borders(canvas, layout, cs)
-    _draw_subgraph_labels(canvas, layout, cs)
-    _protect_subgraphs(canvas, layout)
+    for row, col, title in titles:
+        canvas.put_text(row, col, title, style="subgraph_label")
+    _protect_subgraphs(canvas, layout, titles)
 
     # 2. Draw nodes
     _draw_nodes(canvas, graph, layout, cs)
@@ -162,6 +165,8 @@ def _mirror(
             p.draw_y = far - p.draw_y - p.draw_height
         for b in boxes:
             b.y = far - b.y - b.height
+        for sb in layout.subgraph_bounds:
+            sb.title_below = not sb.title_below
         for re in routed:
             re.draw_path = [(x, far - 1 - y) for x, y in re.draw_path]
         layout.canvas_height = far
@@ -211,30 +216,66 @@ def _draw_subgraph_borders(canvas: Canvas, layout: GridLayout, cs: CharSet) -> N
             canvas.put(r, x + w - 1, cs.sg_vertical, style="subgraph")
 
 
-def _draw_subgraph_labels(canvas: Canvas, layout: GridLayout, cs: CharSet) -> None:
-    """Draw subgraph labels (on top of everything else)."""
+_Title = tuple[int, int, str]  # row, first column, text as drawn
+
+
+def _place_titles(layout: GridLayout, routed: list[RoutedEdge], cs: CharSet) -> list[_Title]:
+    """Where each subgraph's title is drawn, on the row under its top border.
+
+    The title starts two columns in from the left border. When an edge
+    crosses the row where the title would be, the title goes on the first
+    stretch of the row, between borders and lines, that holds it whole, at
+    a blank column from each line if it can, or else on the widest stretch,
+    clipped. Every line stays visible on the title row.
+    """
+    ellipsis = "." if cs.horizontal == "-" else "…"
+    rows = {sb.title_row for sb in layout.subgraph_bounds}
+    crossed: dict[int, set[int]] = {}
+    for re in routed:
+        for (x0, y0), (x1, y1) in zip(re.draw_path, re.draw_path[1:]):
+            if x0 == x1:
+                for row in rows:
+                    if min(y0, y1) <= row <= max(y0, y1):
+                        crossed.setdefault(row, set()).add(x0)
+            elif y0 in rows:
+                crossed.setdefault(y0, set()).update(range(min(x0, x1), max(x0, x1) + 1))
+
+    titles: list[_Title] = []
     for sb in layout.subgraph_bounds:
-        x, y = sb.x, sb.y
-        w, h = sb.width, sb.height
-
-        if w <= 0 or h <= 0:
+        if sb.width <= 0 or sb.height <= 0 or not sb.subgraph.label:
             continue
+        x, row = max(0, sb.x), sb.title_row
+        right = x + sb.width - 1
+        label = sb.subgraph.label
+        cuts = sorted(c for c in crossed.get(row, ()) if x < c < right)
+        if not cuts:
+            titles.append((row, x + 2, truncate_to_width(label, max(sb.width - 4, 1), ellipsis)))
+            continue
+        stops = list(zip([x, *cuts], [*cuts, right]))
+        need = display_width(label)
+        spaced, touching = _stretches(stops, x, right, 1), _stretches(stops, x, right, 0)
+        whole = next((s for s in [*spaced, *touching] if s[1] >= need), None)
+        if whole is not None:
+            titles.append((row, whole[0], label))
+            continue
+        col, width = max(spaced, key=lambda s: s[1])
+        if width >= 3:
+            titles.append((row, col, truncate_to_width(label, width, ellipsis)))
+    return titles
 
-        x = max(0, x)
-        y = max(0, y)
 
-        label = _subgraph_title(sb, cs)
-        if label:
-            canvas.put_text(y + 1, x + 2, label, style="subgraph_label")
-
-
-def _subgraph_title(sb, cs: CharSet | None = None) -> str:
-    """The title as drawn: clipped when its box had to stay narrower than it."""
-    ellipsis = "." if cs is not None and cs.horizontal == "-" else "…"
-    return truncate_to_width(sb.subgraph.label, max(sb.width - 4, 1), ellipsis)
+def _stretches(stops: list[tuple[int, int]], left: int, right: int, gap: int) -> list[tuple[int, int]]:
+    """The first column and width of the text each stretch of a title row
+    holds: one blank column inside a border, *gap* blank columns beside a line."""
+    spans = []
+    for a, b in stops:
+        first = a + 2 if a == left else a + 1 + gap
+        last = b - 2 if b == right else b - 1 - gap
+        spans.append((first, last - first + 1))
+    return spans
 
 
-def _protect_subgraphs(canvas: Canvas, layout: GridLayout) -> None:
+def _protect_subgraphs(canvas: Canvas, layout: GridLayout, titles: list[_Title]) -> None:
     """Protect each subgraph's border and title, so edges only join them
     and edge labels keep off them."""
     for sb in layout.subgraph_bounds:
@@ -248,8 +289,9 @@ def _protect_subgraphs(canvas: Canvas, layout: GridLayout) -> None:
         for r in range(y + 1, bottom):
             canvas.protect(r, x)
             canvas.protect(r, right)
-        for c in range(x + 2, x + 2 + display_width(_subgraph_title(sb))):
-            canvas.protect(y + 1, c)
+    for row, col, title in titles:
+        for c in range(col, col + display_width(title)):
+            canvas.protect(row, c)
 
 
 def _draw_nodes(canvas: Canvas, graph: Graph, layout: GridLayout, cs: CharSet) -> None:
@@ -948,7 +990,72 @@ def _draw_edge_label(
         canvas, path, preferred + remaining, lines, placed_labels, own,
     ):
         return
+    for block in _wrappings(lines):
+        if _place_against_own_line(canvas, path, preferred + remaining, block, placed_labels):
+            return
     _place_on_blank_cells(canvas, path, lines, placed_labels)
+
+
+def _wrappings(lines: list[str]) -> list[list[str]]:
+    """The label as it is, then broken at word breaks into two and three
+    rows, each as narrow as its words allow."""
+    blocks = [lines]
+    if len(lines) != 1:
+        return blocks
+    words = lines[0].split()
+    for rows in (2, 3):
+        if len(words) < rows:
+            break
+        cuts = itertools.combinations(range(1, len(words)), rows - 1)
+        best = min(
+            ([" ".join(words[a:b]) for a, b in zip((0, *cut), (*cut, len(words)))] for cut in cuts),
+            key=_block_width,
+        )
+        blocks.append(best)
+    return blocks
+
+
+def _place_against_own_line(
+    canvas: Canvas, path: list[tuple[int, int]], order: list[int],
+    lines: list[str], placed_labels: list[tuple[int, int, int]],
+) -> bool:
+    """Place a label on blank cells that touch one of its edge's runs:
+    above or below a run across, centred, or left or right of a run down,
+    each row against the line; nearest the run's middle first. Each row
+    ends on a blank cell or its own line, so it does not read as part of a
+    box or another line."""
+    width, height = _block_width(lines), len(lines)
+    rules = _LabelRules(share_rows=True)
+    own = _path_cells(path)
+
+    def padded(line: str, left: int) -> str:
+        return " " * left + line + " " * (width - display_width(line) - left)
+
+    centred = [padded(line, (width - display_width(line)) // 2) for line in lines]
+    flush_right = [padded(line, width - display_width(line)) for line in lines]
+
+    def apart(row: int, col: int) -> bool:
+        return all(
+            canvas.get(r, c) == " " or (c, r) in own
+            for r in range(row, row + height) for c in (col - 1, col + width)
+        )
+
+    for i in order:
+        (x1, y1), (x2, y2) = path[i], path[i + 1]
+        if y1 == y2:
+            lo, hi = min(x1, x2) + 1, max(x1, x2) - 1
+            mid = (lo + hi - width + 1) // 2
+            cols = sorted(range(lo - width + 1, hi + 1), key=lambda c: abs(c - mid))
+            spots = [(row, col, centred) for col in cols for row in (y1 - height, y1 + 1)]
+        else:
+            lo, hi = min(y1, y2) + 1, max(y1, y2) - 1
+            mid = (lo + hi - height + 1) // 2
+            rows = sorted(range(lo - height + 1, hi + 1), key=lambda r: abs(r - mid))
+            spots = [spot for row in rows for spot in ((row, x1 + 1, lines), (row, x1 - width, flush_right))]
+        for row, col, block in spots:
+            if apart(row, col) and _try_place_label(canvas, row, col, block, placed_labels, rules):
+                return True
+    return False
 
 
 def _place_on_blank_cells(

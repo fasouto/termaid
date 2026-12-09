@@ -74,8 +74,8 @@ def mark_subgraph_styles(canvas: Canvas, graph: Graph) -> list[tuple[str, int, i
     """Key the cells of each subgraph that has a ``style`` line with ``subgraphstyle:<id>``.
 
     Its border and the blank cells inside it take the key, its title takes
-    ``subgraphstyle:<id>:text``. The box is found from its drawn title, the
-    way the drawing places it, two columns in from the top left corner.
+    ``subgraphstyle:<id>:text``. The box is found from its drawn title: its
+    left border is the nearest border cell left of the title on its row.
     Returns ``(key, top, left, bottom, right)`` for each box found.
     """
     pending = []
@@ -104,9 +104,12 @@ def mark_subgraph_styles(canvas: Canvas, graph: Graph) -> list[tuple[str, int, i
     boxes = []
     for subgraph in pending:
         for text, row, start, end in titles:
-            label, top, left = subgraph.label, row - 1, start - 2
+            label, top = subgraph.label, row - 1
             if not (text == label or label.startswith(text[:-1]) and text[-1:] in ("…", ".")):
                 continue
+            # The left border: the nearest subgraph cell left of the title on
+            # its row, past any edge lines that cross the row.
+            left = next((c for c in range(start - 1, -1, -1) if styles[row][c] == "subgraph"), -1)
             if top < 0 or left < 0 or styles[top][left] != "subgraph":
                 continue
             right, bottom = left, top
