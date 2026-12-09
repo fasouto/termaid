@@ -85,18 +85,6 @@ class TestArchitectureRendering:
         assert "►" in output  # arrow
 
 
-def _connected(g, start: str) -> set[str]:
-    seen, todo = {start}, [start]
-    while todo:
-        n = todo.pop()
-        for e in g.edges:
-            for a, b in ((e.source, e.target), (e.target, e.source)):
-                if a == n and b not in seen:
-                    seen.add(b)
-                    todo.append(b)
-    return seen
-
-
 class TestJunctions:
     """A junction joins every edge that meets it, keeping each edge's arrowheads."""
 
@@ -107,9 +95,40 @@ class TestJunctions:
         "    a:R -- L:j\n    j:R -- L:b\n    j:B -- T:c\n"
     )
 
-    def test_every_branch_is_kept(self):
-        g = parse_architecture(self.T_SHAPE)
-        assert _connected(g, "a") == {"a", "b", "c"}
+    def test_services_sit_where_the_junction_sides_put_them(self):
+        lines = render(self.T_SHAPE).splitlines()
+        top = next(i for i, line in enumerate(lines) if "A" in line)
+        row = lines[top]
+        assert "B" in row and "C" not in row, "A and B share a row"
+        branch = row.index("┬")
+        assert row.index("A") < branch < row.index("B"), "the line from A to B branches between them"
+        below = next(i for i, line in enumerate(lines) if "C" in line)
+        assert below > top
+        assert all(lines[i][branch] == "│" for i in range(top + 1, below - 1)), "the branch runs straight down"
+        assert lines[below - 1][branch] == "┴", "into the top of C"
+
+    def test_junctions_join_lines_in_one_point(self):
+        lines = render(
+            "architecture-beta\n"
+            "    service left_disk[Left]\n    service top_disk[Top]\n"
+            "    service bottom_disk[Bottom]\n    service top_gateway[Up]\n"
+            "    service bottom_gateway[Down]\n"
+            "    junction junctionCenter\n    junction junctionRight\n"
+            "    left_disk:R -- L:junctionCenter\n    top_disk:B -- T:junctionCenter\n"
+            "    bottom_disk:T -- B:junctionCenter\n    junctionCenter:R -- L:junctionRight\n"
+            "    top_gateway:B -- T:junctionRight\n    bottom_gateway:T -- B:junctionRight\n"
+        ).splitlines()
+        mid = next(i for i, line in enumerate(lines) if "Left" in line)
+        row = lines[mid]
+        assert row.rstrip().endswith("┤"), "the right junction ends the line from Left"
+        cross, right = row.index("┼"), row.rindex("┤")
+        for i in (mid - 1, mid + 1):
+            assert lines[i][cross] == "│" and lines[i][right] == "│", "lines run on up and down"
+        top = next(i for i, line in enumerate(lines) if "Top" in line)
+        bottom = next(i for i, line in enumerate(lines) if "Bottom" in line)
+        assert top < mid < bottom
+        assert lines[top].index("Top") < lines[top].index("Up")
+        assert lines[bottom].index("Bottom") < lines[bottom].index("Down")
 
     def test_plain_links_get_no_arrowheads(self):
         g = parse_architecture(self.T_SHAPE)

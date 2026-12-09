@@ -19,7 +19,8 @@ from ..graph.shapes import NodeShape
 from ..layout.grid import GridLayout, NodePlacement, SubgraphBounds, compute_layout
 from ..layout.notes import NOTE_GAP, note_on_right, note_size
 from ..routing.router import AttachDir, RoutedEdge, layout_and_route, without_repeats
-from .canvas import Canvas
+from ..layout.architecture import meet_at_junctions
+from .canvas import _DIRECTION_TO_CHAR, DOWN, LEFT, RIGHT, UP, Canvas
 from ..utils import display_width, truncate_to_width
 from .charset import CharSet, default_charset
 from .shapes import SHAPE_RENDERERS, draw_rectangle
@@ -81,6 +82,7 @@ def render_graph_canvas(
     cs = cs or default_charset(use_ascii)
 
     layout, routed = layout_and_route(graph, padding_x, padding_y, gap, max_label_width, inline_edge_labels)
+    junctions = meet_at_junctions(graph, layout, routed) if graph.grid_positions else {}
     notes = _place_notes(graph, layout, routed)
     if graph.direction.is_reversed:
         _mirror(layout, routed, notes, vertical=graph.direction.is_vertical)
@@ -115,6 +117,8 @@ def render_graph_canvas(
         rounded_edges=rounded_edges,
         inline_edge_labels=inline_edge_labels,
     )
+    for (x, y), arms in junctions.items():
+        canvas.put(y, x, _junction_char(arms, cs), merge=False, style="edge")
 
     # 4. Draw notes (on top of everything else)
     _draw_notes(canvas, notes, cs)
@@ -183,6 +187,21 @@ def _mirror(
         for re in routed:
             re.draw_path = [(far - 1 - x, y) for x, y in re.draw_path]
         layout.canvas_width = far
+
+
+_ARM_BITS = {(0, -1): UP, (0, 1): DOWN, (-1, 0): LEFT, (1, 0): RIGHT}
+
+
+def _junction_char(arms: set[tuple[int, int]], cs: CharSet) -> str:
+    """The character of the point where a junction's lines meet."""
+    across = any(dx for dx, _ in arms)
+    along = any(dy for _, dy in arms)
+    if across and along:
+        if cs.horizontal != "─":
+            return cs.cross
+        bits = sum(_ARM_BITS[arm] for arm in arms)
+        return _DIRECTION_TO_CHAR[bits]
+    return cs.line_horizontal if across else cs.line_vertical
 
 
 def _draw_subgraph_borders(canvas: Canvas, layout: GridLayout, cs: CharSet) -> None:
