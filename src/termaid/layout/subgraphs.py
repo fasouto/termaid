@@ -90,22 +90,23 @@ def expand_gaps_for_subgraphs(
         pos1 = sorted_cross[i]
         pos2 = sorted_cross[i + 1]
 
-        inner1: set[str] = set()
-        for nid in cross_groups[pos1]:
-            sg = graph.find_subgraph_for_node(nid)
-            if sg:
-                inner1.add(sg.id)
-
-        inner2: set[str] = set()
-        for nid in cross_groups[pos2]:
-            sg = graph.find_subgraph_for_node(nid)
-            if sg:
-                inner2.add(sg.id)
-
-        if (inner1 or inner2) and inner1 != inner2:
-            # Space for two subgraph borders and a gap, past any loops
-            # beside the nodes before it.
-            extra = 8 + max(
+        # The borders in this gap: of subgraphs only the nodes before it
+        # are in (closing), and only the nodes after it (opening). Two
+        # siblings meet with one of each. In LR a nested box ends or
+        # starts with one alone, which needs only its own side's room; in
+        # TD the room past a closing border also holds a wide title.
+        chains1 = frozenset().union(*(node_chains[nid] for nid in cross_groups[pos1]))
+        chains2 = frozenset().union(*(node_chains[nid] for nid in cross_groups[pos2]))
+        closing, opening = len(chains1 - chains2), len(chains2 - chains1)
+        if closing or opening:
+            if is_vertical:
+                extra = 8
+            else:
+                # Each closing border: its padding and line; each opening
+                # one its title rows too; and a blank row between.
+                extra = 3 * closing + 5 * opening + 1 - bool(closing and opening)
+            # Past any loops beside the nodes before it.
+            extra += max(
                 (loop_reach(e) if is_vertical else 3 for nid in cross_groups[pos1] for e in loops.get(nid, ())),
                 default=0,
             )
