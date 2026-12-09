@@ -269,6 +269,34 @@ class TestBoxesFitTheirLabels:
         assert edge_targets(lines, "Retry card", labels) == {"Take payment"}
 
 
+class TestBoxHeight:
+    """A box is three rows tall by default: its border and its label."""
+
+    @staticmethod
+    def _height(src: str, label: str, **options) -> int:
+        from termaid import render
+        from tests.conftest import find_box
+
+        top, bottom, _, _ = find_box(render(src, **options).split("\n"), label)
+        return bottom - top + 1
+
+    def test_a_one_line_label_gets_a_three_row_box(self):
+        assert self._height("flowchart LR\n  A[Start] --> B[End]", "Start") == 3
+
+    def test_the_old_padding_gives_the_old_box(self):
+        assert self._height("flowchart LR\n  A[Start] --> B[End]", "Start", padding_y=2) == 5
+
+    def test_a_label_of_several_lines_gets_its_lines(self):
+        assert self._height('flowchart LR\n  A["one<br>two<br>three"] --> B', "two") == 5
+
+    def test_a_cylinder_keeps_room_for_its_lid(self):
+        from termaid import render
+
+        lines = render('flowchart LR\n  A[("Store")] --> B').split("\n")
+        rows = [i for i, line in enumerate(lines) if line.strip().startswith(("╭", "│", "╰"))]
+        assert len(rows) == 4
+
+
 class TestSubgraphBounds:
     def test_subgraph_contains_nodes(self):
         """Subgraph bounds should contain all its nodes."""
