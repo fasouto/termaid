@@ -535,10 +535,18 @@ def _nest_arrivals(routed: list[RoutedEdge], layout: GridLayout) -> None:
     if not groups:
         return
 
-    boxes = [
-        (p.draw_x, p.draw_y, p.draw_x + p.draw_width - 1, p.draw_y + p.draw_height - 1)
-        for p in layout.placements.values()
-    ]
+    # The boxes and the other edges' runs by row and by column, gathered
+    # the first time two arrivals are found sharing a line.
+    boxes: dict[int, list[tuple[int, int]]] = {}
+    runs: tuple[dict[int, list], dict[int, list]] = ({}, {})
+
+    def index(re: RoutedEdge, add: bool) -> None:
+        for (x0, y0), (x1, y1) in zip(re.draw_path, re.draw_path[1:]):
+            lines, at, lo, hi = (runs[0], y0, x0, x1) if y0 == y1 else (runs[1], x0, y0, y1)
+            if add:
+                lines.setdefault(at, []).append((min(lo, hi), max(lo, hi), re))
+            else:
+                lines[at] = [run for run in lines[at] if run[2] is not re]
 
     for (_, side, come), by_slot in groups.items():
         across = 0 if side in (AttachDir.LEFT, AttachDir.RIGHT) else 1
@@ -549,95 +557,145 @@ def _nest_arrivals(routed: list[RoutedEdge], layout: GridLayout) -> None:
         tails = [_draw_cells(lane[0].draw_path[-4:]) for lane in lanes]
         if not any(tails[i] & tails[j] for i in range(len(lanes)) for j in range(i)):
             continue
+        if not boxes:
+            for p in layout.placements.values():
+                for y in range(p.draw_y, p.draw_y + p.draw_height):
+                    boxes.setdefault(y, []).append((p.draw_x, p.draw_x + p.draw_width - 1))
+            for re in routed:
+                index(re, True)
         # Nearest the box first: the slot nearest the side the edges come from.
         lanes.sort(key=lambda lane: -come * lane[0].draw_path[-1][along])
-        out = _OUTWARD[side]
-        border = lanes[0][0].draw_path[-1][across]
-        farthest = max(abs(lane[0].draw_path[-2][across] - border) for lane in lanes)
         own = {id(re) for lane in lanes for re in lane}
-        others: dict[tuple[int, int], bool | None] = {}
-        for re in routed:
-            if id(re) not in own and len(re.draw_path) >= 2:
-                for cell, axis in _arrow_axes(re.draw_path).items():
-                    others[cell] = axis if others.get(cell, axis) == axis else None
-        paths = _nested_tails([lane[0].draw_path for lane in lanes], border, out, across, farthest, others, boxes)
-        for lane, path in zip(lanes, paths or ()):
+
+        def taken(cell: tuple[int, int], axis: bool | None) -> bool:
+            """Whether a line running *axis* (True across, False up and
+            down, None turning) may not be drawn on the cell: a box, or
+            another line it does not cross straight over."""
+            x, y = cell
+            if any(x0 <= x <= x1 for x0, x1 in boxes.get(y, ())):
+                return True
+            for horizontal, lines, at, pos in ((True, runs[0], y, x), (False, runs[1], x, y)):
+                for lo, hi, re in lines.get(at, ()):
+                    if id(re) in own or not lo <= pos <= hi:
+                        continue
+                    if axis is not (not horizontal) or pos in (lo, hi) or cell in _arrowheads(re.draw_path):
+                        return True
+            return False
+
+        moved = _nested_tails([lane[0].draw_path for lane in lanes], _OUTWARD[side], across, taken)
+        for lane, path in zip(lanes, moved or ()):
             for re in lane:
+                index(re, False)
                 re.draw_path[-3:] = path[-3:]
+                index(re, True)
 
 
-def _arrow_axes(path: list[tuple[int, int]]) -> dict[tuple[int, int], bool | None]:
-    """The axes of a path's cells, with the cell beside each end counted as
-    a corner: an arrowhead may stand there, and nothing crosses it."""
-    axes = _path_axes(path)
-    for end, toward in ((path[0], path[1]), (path[-1], path[-2])):
-        dx, dy = (toward[0] > end[0]) - (toward[0] < end[0]), (toward[1] > end[1]) - (toward[1] < end[1])
-        axes[(end[0] + dx, end[1] + dy)] = None
-    return axes
+def _arrowheads(path: list[tuple[int, int]]) -> tuple[tuple[int, int], tuple[int, int]]:
+    """The cells beside a path's ends, where its arrowheads may stand."""
+    (x0, y0), (x1, y1) = path[0], path[1]
+    (x2, y2), (x3, y3) = path[-1], path[-2]
+    return (
+        (x0 + (x1 > x0) - (x1 < x0), y0 + (y1 > y0) - (y1 < y0)),
+        (x2 + (x3 > x2) - (x3 < x2), y2 + (y3 > y2) - (y3 < y2)),
+    )
 
 
 def _nested_tails(
     paths: list[list[tuple[int, int]]],
-    border: int,
     out: int,
     across: int,
-    farthest: int,
-    others: dict[tuple[int, int], bool | None],
-    boxes: list[tuple[int, int, int, int]],
+    taken: Callable[[tuple[int, int], bool | None], bool],
 ) -> list[list[tuple[int, int]]] | None:
     """The paths with their last turns moved out from the box one after the
     other, nearest first, the first way that keeps every moved line clear;
     None when no way does.
 
-    A line may cross another straight across where both run straight. A
-    cell a path held before stays its own.
+    Each path ends in a run along the flow into the box, after a run across
+    it and the run that comes to it. The moved lines keep off what *taken*
+    says, but on cells the path held before, and meet each other only
+    straight across where both run straight.
     """
+    along = 1 - across
+    border = paths[0][-1][across]
+    farthest = max(abs(path[-2][across] - border) for path in paths)
+
+    def at(a: int, b: int) -> tuple[int, int]:
+        return (a, b) if across == 0 else (b, a)
+
+    # The run into the turn and the run into the box lie across the gap:
+    # True when that is horizontally.
+    run = across == 0
+    held = [_draw_cells(path) for path in paths]
+    # How far each path's run into its turn goes clear, in cells past its start.
+    reach = [0] * len(paths)
+    fits: dict[tuple[int, int], bool] = {}
+
+    def fit(k: int, spot: int) -> bool:
+        if (k, spot) in fits:
+            return fits[k, spot]
+        path, before = paths[k], held[k]
+
+        def clear(cell: tuple[int, int], axis: bool | None) -> bool:
+            return cell in before or not taken(cell, axis)
+
+        start, row, slot = path[-4][across], path[-4][along], path[-1][along]
+        step = (path[-2][across] > start) - (path[-2][across] < start)
+        t = (spot - start) * step
+        ok = t > 0
+        while ok and reach[k] < t - 1 and clear(at(start + step * (reach[k] + 1), row), run):
+            reach[k] += 1
+        ok = ok and reach[k] >= t - 1 and clear(at(spot, row), None) and clear(at(spot, slot), None)
+        lo, hi = sorted((row, slot))
+        ok = ok and all(clear(at(spot, b), not run) for b in range(lo + 1, hi))
+        far = (spot - border) * out
+        ok = ok and clear(at(border + out, slot), None) and all(
+            clear(at(border + out * j, slot), run) for j in range(2, far)
+        )
+        fits[k, spot] = ok
+        return ok
+
     for step in (2, 1):
         for near in range(2, farthest + 1):
-            moved = []
-            for k, path in enumerate(paths):
-                spot = border + out * (near + k * step)
-                # The run into the last turn keeps its direction.
-                first = path[-4][across]
-                if (spot - first) * (path[-2][across] - first) <= 0:
-                    break
-                path = list(path)
-                for i in (-3, -2):
-                    xy = list(path[i])
-                    xy[across] = spot
-                    path[i] = (xy[0], xy[1])
-                moved.append(path)
-            if len(moved) < len(paths):
+            spots = [border + out * (near + k * step) for k in range(len(paths))]
+            if not all(fit(k, spot) for k, spot in enumerate(spots)):
                 continue
-            if _tails_clear(moved, paths, others, boxes):
+            moved = []
+            for path, spot in zip(paths, spots):
+                path = list(path)
+                path[-3], path[-2] = at(spot, path[-3][along]), at(spot, path[-2][along])
+                moved.append(path)
+            if _apart([path[-4:] for path in moved]):
                 return moved
     return None
 
 
-def _tails_clear(
-    paths: list[list[tuple[int, int]]],
-    before: list[list[tuple[int, int]]],
-    others: dict[tuple[int, int], bool | None],
-    boxes: list[tuple[int, int, int, int]],
-) -> bool:
-    """Whether the last three runs of each path stay off every box but at
-    their ends, and meet other lines and each other only straight across
-    where both run straight, on the cells they did not hold before."""
-    mine: dict[tuple[int, int], bool | None] = {}
-    for path, old in zip(paths, before):
-        cells = _draw_cells(path[-4:])
-        tail = {cell: axis for cell, axis in _arrow_axes(path).items() if cell in cells}
-        held = _draw_cells(old)
-        ends = {path[0], path[-1]}
-        for cell, axis in tail.items():
-            x, y = cell
-            if cell not in ends and any(x0 <= x <= x1 and y0 <= y <= y1 for x0, y0, x1, y1 in boxes):
-                return False
-            for lines in (mine, others if cell not in held else {}):
-                if cell in lines and (axis is None or lines[cell] is None or lines[cell] == axis):
-                    return False
-        mine.update(tail)
+def _apart(tails: list[list[tuple[int, int]]]) -> bool:
+    """Whether paths of three runs into a box meet only straight across,
+    away from each one's corners, ends and arrowhead."""
+    runs = [list(zip(tail, tail[1:])) for tail in tails]
+    stops = [{*tail, _arrowheads(tail)[1]} for tail in tails]
+    for i in range(len(tails)):
+        for j in range(i):
+            for (a, b) in runs[i]:
+                for (c, d) in runs[j]:
+                    meet = _meeting(a, b, c, d)
+                    if meet is False or meet is not None and (meet in stops[i] or meet in stops[j]):
+                        return False
     return True
+
+
+def _meeting(
+    a: tuple[int, int], b: tuple[int, int], c: tuple[int, int], d: tuple[int, int],
+) -> tuple[int, int] | bool | None:
+    """Where straight runs a-b and c-d cross; False when they overlap
+    lengthwise; None when they do not meet."""
+    (ax0, ax1), (ay0, ay1) = sorted((a[0], b[0])), sorted((a[1], b[1]))
+    (cx0, cx1), (cy0, cy1) = sorted((c[0], d[0])), sorted((c[1], d[1]))
+    if ax1 < cx0 or cx1 < ax0 or ay1 < cy0 or cy1 < ay0:
+        return None
+    if (ay0 == ay1) == (cy0 == cy1):
+        return False
+    return (cx0, ay0) if ay0 == ay1 else (ax0, cy0)
 
 
 def _draw_cells(path: list[tuple[int, int]]) -> set[tuple[int, int]]:
