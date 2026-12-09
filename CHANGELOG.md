@@ -14,6 +14,9 @@
 - Packet: an explicit `padding_y=2` now means 2; before, 2 was read as "use the packet default"
 
 ### Fixes
+- Flowchart: a subgraph's title no longer hides an edge that crosses its row. The title is written beside the line, and is clipped with `…` where the box leaves it no room
+- Flowchart: a BT chart's subgraph no longer keeps three blank rows at its bottom
+- Flowchart and state: a label with no room in or beside its line is written on blank cells that touch the line, on two or three rows if it has to be, before it is placed anywhere else
 - Flowchart and state: an edge label is written only in its own line or on blank cells. Where it had no room it was written across other edges' lines and arrowheads, and read as their label
 - Flowchart and state: a loop takes a side of its box that no other edge needs, and no other edge runs through it. Next to an edge going back from the same node the loop vanished or merged with that edge
 - Flowchart: edges arriving on the left or right side of a box take slots in the order of where they come from, so a yes/no merge in an LR chart no longer crosses itself
