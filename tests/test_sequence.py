@@ -898,7 +898,8 @@ class TestWideNoteOverOneParticipant:
     )
 
     def _clear_of_neighbours(self, output: str) -> None:
-        top = next(line for line in output.splitlines() if "┌──" in line and "A" not in line)
+        lines = output.splitlines()
+        top = lines[next(i for i, line in enumerate(lines) if "this is" in line) - 1]
         left, right = top.index("┌"), top.rindex("┐")
         assert _lifeline_column(output, "A") < left - 1
         assert _lifeline_column(output, "C") > right + 1

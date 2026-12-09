@@ -192,8 +192,14 @@ def _compute_layout(
         box_gap_need = (box_widths[i] + box_widths[i + 1]) // 2 + 2
         gap_mins[i] = max(gap_mins[i], box_gap_need)
 
+    notes_over_one: list[tuple[int, int]] = []
     for ev_idx, ev in enumerate(flat_events):
         if isinstance(ev, Note):
+            if ev.position == "over" and len(ev.participants) == 1:
+                pi = _participant_index(diagram, ev.participants[0])
+                if pi >= 0 and n > 1:
+                    notes_over_one.append((ev_idx, pi))
+                continue
             # Notes may need gap expansion
             note_width = _lines_width(labels.events[ev_idx]) + 4
             for pid in ev.participants:
@@ -233,6 +239,15 @@ def _compute_layout(
         per_gap = (label_need + spans - 1) // spans
         for g in range(lo, hi):
             gap_mins[g] = max(gap_mins[g], per_gap)
+
+    # A note over one participant keeps a blank column before each neighbouring
+    # lifeline. Fitted to a width, it wraps at the label width like the rest.
+    for ev_idx, pi in notes_over_one:
+        note_width = _lines_width(labels.events[ev_idx]) + 4
+        if pi > 0:
+            gap_mins[pi - 1] = max(gap_mins[pi - 1], note_width // 2 + 2)
+        if pi < n - 1:
+            gap_mins[pi] = max(gap_mins[pi], note_width - note_width // 2 + 1)
 
     # Build center positions cumulatively
     col_centers = [0] * n
