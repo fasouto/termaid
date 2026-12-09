@@ -231,3 +231,19 @@ class TestSubgraphToItsOwnMember:
         plain = render("graph TD\nsubgraph S\nA --> B\nend\nC-->S")
         linked = render("graph TD\nsubgraph S\nA --> B\nend\nS --> A\nC-->S")
         assert len(linked.splitlines()) == len(plain.splitlines()), linked
+
+
+class TestNestedSubgraphGapsInLR:
+    SRC = "graph LR\nsubgraph outer\n  A\n  subgraph inner\n    B\n  end\n  C\nend\nD"
+
+    def test_a_node_below_a_subgraph_sits_just_past_its_border(self):
+        rows = lines_of(self.SRC)
+        outer_bottom = max(i for i, r in enumerate(rows) if r.lstrip().startswith("└──") and r.rstrip().endswith("┘") and len(r.strip()) > 15)
+        d_top = next(i for i, r in enumerate(rows) if i > outer_bottom and "┌" in r)
+        assert d_top - outer_bottom <= 3, "\n".join(rows)
+
+    def test_a_nested_box_ends_without_extra_rows(self):
+        rows = lines_of(self.SRC)
+        inner_bottom = next(i for i, r in enumerate(rows) if "└─────────┘" in r)
+        c_top = next(i for i, r in enumerate(rows) if i > inner_bottom and "┌─────┐" in r)
+        assert c_top - inner_bottom <= 3, "\n".join(rows)
