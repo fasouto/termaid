@@ -50,6 +50,33 @@ class TestClassNames:
         assert "Foo<List<int>>" in out and "+int size" in out and "Bar" in out
 
 
+class TestLollipop:
+    def test_lollipop_on_either_end(self):
+        for src in ("E ()-- F", "F --() E"):
+            d = parse_class_diagram("classDiagram\n  " + src)
+            assert set(d.classes) == {"E", "F"}, src
+            assert len(d.relationships) == 1, src
+            out = render("classDiagram\n  " + src)
+            assert "E" in out and "F" in out and "○" in out and "()" not in out, src
+
+    def test_lollipop_is_drawn_at_the_interface(self):
+        lines = render("classDiagram\n  E ()-- F").splitlines()
+        e_row = next(i for i, line in enumerate(lines) if "E" in line)
+        f_row = next(i for i, line in enumerate(lines) if "F" in line)
+        circle_row = next(i for i, line in enumerate(lines) if "○" in line)
+        assert abs(circle_row - e_row) < abs(circle_row - f_row)
+
+    def test_lollipop_in_ascii(self):
+        out = render("classDiagram\n  E ()-- F", use_ascii=True)
+        assert "E" in out and "F" in out and "o" in out
+
+    def test_lollipops_beside_a_class_body(self):
+        out = render("classDiagram\n  class Class01 {\n    int amount\n  }\n"
+                     "  Class01 --() bar\n  Class02 --() bar\n  foo ()-- Class01")
+        for name in ("Class01", "Class02", "bar", "foo", "int amount"):
+            assert name in out, name
+
+
 class TestBreaksAndNamespaces:
     def test_br_in_note_and_label(self):
         out = render(
