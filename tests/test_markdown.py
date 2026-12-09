@@ -198,3 +198,8 @@ def test_a_quote_that_ends_before_its_fence_closes_stays_text():
 def test_another_fence_in_a_blockquote_hides_its_contents():
     doc = "> ```text\n> ```mermaid\n> graph LR\n> ```\n"
     assert not any(s.is_mermaid for s in split_markdown(doc))
+
+
+def test_a_byte_order_mark_before_a_first_line_fence():
+    segments = split_markdown("\ufeff```mermaid\ngraph LR\n  A --> B\n```\ntext after")
+    assert [s.is_mermaid for s in segments] == [True, False]

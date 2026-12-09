@@ -634,3 +634,31 @@ def test_a_diagram_in_a_blockquote_is_drawn_inside_the_quote():
 def test_another_fence_in_a_blockquote_closes():
     out = StreamRenderer(width=60).feed("> ```text\n> x\n> ```\n```mermaid\ngraph LR\n  A --> B\n```\n", final=True)
     assert "A --> B" not in out
+
+
+def test_a_long_line_with_no_newline_yet_is_not_held_without_bound():
+    r = StreamRenderer(width=60)
+    shown = "".join(r.feed("x" * 1000) for _ in range(12))
+    assert len(r.carry) <= 8_192
+    assert shown.startswith("x" * 1000)
+    rest = r.feed("y\n```mermaid\ngraph LR\n  A --> B\n```\n")
+    assert (shown + rest).startswith("x" * 12_000 + "y\n")
+    assert "►" in rest
+
+
+def test_a_long_unfinished_line_inside_a_fence_releases_the_block_as_written():
+    r = StreamRenderer(width=60)
+    shown = r.feed("```mermaid\ngraph LR\n")
+    shown += "".join(r.feed("z" * 1000) for _ in range(12))
+    assert len(r.carry) <= 8_192
+    shown += r.feed("\n```\nafter\n")
+    assert shown == "```mermaid\ngraph LR\n" + "z" * 12_000 + "\n```\nafter\n"
+
+
+def test_a_released_line_survives_a_state_round_trip():
+    r = StreamRenderer(width=60)
+    shown = "".join(r.feed("x" * 1000) for _ in range(12))
+    restored = StreamRenderer(width=60)
+    restored.load(r.to_json())
+    shown += restored.feed("```not a fence\n")
+    assert shown == "x" * 12_000 + "```not a fence\n"

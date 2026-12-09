@@ -113,3 +113,9 @@ def test_very_long_unfinished_line_is_quick(line):
     completed = complete_partial(source)
     assert time.perf_counter() - start < 0.05
     assert completed == "graph LR\n  A --> B"
+
+
+def test_frontmatter_does_not_hide_the_diagram_kind():
+    for body in ("graph LR\n  A --> B\n  B -->|lab", "sequenceDiagram\n  A->>B: hi\n  B->>A"):
+        with_frontmatter = "---\ntitle: Hello\n---\n" + body
+        assert complete_partial(with_frontmatter) == "---\ntitle: Hello\n---\n" + complete_partial(body)
