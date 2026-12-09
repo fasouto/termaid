@@ -438,3 +438,22 @@ def test_br_tags_break_or_join_lines():
     assert "<br" not in out.lower()
     for words in ['Plan 2024', 'Phase one', 'Build it']:
         assert words in out, words
+
+
+class TestGanttTaskData:
+    def test_a_single_date_is_the_end_and_the_task_starts_after_the_previous_one(self):
+        d = parse_gantt(
+            "gantt\n  dateFormat YYYY-MM-DD\n  section A\n"
+            "  Start :2024-01-01, 2d\n  Ends here :2024-01-06\n"
+        )
+        task = d.sections[0].tasks[1]
+        assert (task.start, task.end) == (datetime(2024, 1, 3), datetime(2024, 1, 6))
+
+    def test_an_id_with_a_dash_in_after(self):
+        d = parse_gantt(
+            "gantt\n  dateFormat YYYY-MM-DD\n  section A\n"
+            "  First :task-one, 2024-01-01, 3d\n  Second :after task-one, 2d\n"
+        )
+        first, second = d.sections[0].tasks
+        assert first.id == "task-one"
+        assert (second.start, second.end) == (datetime(2024, 1, 4), datetime(2024, 1, 6))
