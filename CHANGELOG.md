@@ -40,6 +40,8 @@
 - `partial=True`: a source that starts with frontmatter, a directive or a comment is read as its real diagram type
 - Claude Code hook: a line with no line break is held up to 8,192 characters, like a block, and shown as written past that
 - Treemap: a value too large to be a number is left out with a warning. It raised from `render()`
+- ER: a relationship written with words (`A one or more--zero or more B : x`, `A only one to zero or more B : x`) is read, a name may hold dots and dashes (`a-b`, `c.d`), and a relationship with no `: label` is drawn without one
+- Class: a class name may hold dots and dashes (`A-B <|-- C`, `X.Y --> C`). An `o` counts as an end mark only when no letter follows it, so `Boo--oBar` links `Boo` and a class named `oBar`; it was read as an aggregation to `Bar`
 - ER: a relationship is read with every cardinality mark on either side (`o|`, `|{` and the others), with `--` or `..`, with or without blanks around it. `A||--o{B : x` and `A o|--|| B : x` drew nothing. A quoted entity name keeps its attributes, and `NAME:::class` and `subgraph` lines no longer break the diagram
 - Class: a generic on either side of a relationship is read, so `Foo~T~ <|-- Bar` draws `Foo<T>` above `Bar`. It drew nothing
 - Class: a lollipop interface, `E ()-- F`, is drawn as a line ending in `○`. `class Animal:::cls` is read as the class `Animal`, with or without a body; the class was dropped
