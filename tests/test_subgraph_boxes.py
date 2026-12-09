@@ -205,3 +205,42 @@ class TestOutsideNodeBetweenMembers:
         for title in ("Outer", "Server"):
             assert not _touch(client, subgraph_box(lines, title)), out
 
+
+class TestBoxAroundItsOwnLine:
+    """A box grows over the lane beside its nodes to hold a line of its own
+    that runs there, and so reached the node past that lane."""
+
+    @pytest.mark.parametrize("d", ["TD", "BT", "LR", "RL"])
+    def test_the_node_past_the_lane_stays_outside(self, d):
+        src = (
+            f"flowchart {d}\n  a[Start] --> b[Check]\n  b --> c[Work]\n  b --> d[Done]\n  c --> a\n"
+            "  subgraph Outer\n    subgraph Inner\n      c\n    end\n  end\n"
+        )
+        assert_subgraphs(render(src), {"Outer": ["Work"]}, outside=["Start", "Check", "Done"])
+
+
+class TestNestedSubgraphsStackApart:
+    """A nested subgraph was stacked on its own, apart from the box around
+    it, so another subgraph could land between them and the two outer
+    boxes crossed."""
+
+    @pytest.mark.parametrize("d", ["TD", "BT", "LR"])
+    def test_a_box_linked_from_a_nested_one_stays_apart(self, d):
+        src = (
+            f"flowchart {d}\n"
+            "  subgraph Left\n    subgraph Deep\n      a[Alpha]\n    end\n    c[Gamma]\n  end\n"
+            "  subgraph Right\n    b[Beta]\n    subgraph Low\n      d[Delta]\n    end\n  end\n"
+            "  a --> b\n  b --> d\n  a --> c\n"
+        )
+        assert_subgraphs(render(src), {"Left": ["Alpha", "Gamma"], "Right": ["Beta", "Delta"]})
+
+    @pytest.mark.parametrize("d", ["TD", "LR"])
+    def test_boxes_linked_both_ways_through_nested_ones_stay_apart(self, d):
+        src = (
+            f"flowchart {d}\n"
+            "  subgraph Left\n    a[Alpha]\n    subgraph Deep\n      c[Gamma]\n    end\n  end\n"
+            "  subgraph Right\n    d[Delta]\n    subgraph Low\n      b[Beta]\n    end\n  end\n"
+            "  a --> b\n  b --> c\n  b --> d\n"
+        )
+        assert_subgraphs(render(src), {"Left": ["Alpha", "Gamma"], "Right": ["Beta", "Delta"]})
+
