@@ -60,8 +60,8 @@ _NOTE_RE = re.compile(
     r'^\s*note\s+"([^"]*)"\s*$', re.IGNORECASE
 )
 
-# Namespace block opener: namespace BaseShapes {
-_NAMESPACE_RE = re.compile(r"^\s*namespace\s+(\S+?)\s*\{\s*$")
+# Namespace block opener: namespace BaseShapes {, namespace Auth["Auth Service"] {
+_NAMESPACE_RE = re.compile(r'^\s*namespace\s+([^\s\[{]+)(?:\s*\["([^"]*)"\])?\s*\{\s*$')
 
 # Lines to skip silently
 _SKIP_RE = re.compile(
@@ -176,8 +176,9 @@ def parse_class_diagram(text: str) -> ClassDiagram:
 
         m = _NAMESPACE_RE.match(stripped)
         if m:
-            namespaces.append(m.group(1))
-            diagram.namespaces.setdefault(m.group(1), [])
+            title = m.group(2) or m.group(1)
+            namespaces.append(title)
+            diagram.namespaces.setdefault(title, [])
             continue
 
         # Skip unsupported constructs (with warning)
