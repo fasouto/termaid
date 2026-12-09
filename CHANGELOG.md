@@ -14,6 +14,7 @@
 - Packet: an explicit `padding_y=2` now means 2; before, 2 was read as "use the packet default"
 
 ### Fixes
+- Architecture: services, junctions and groups are placed by the sides written on their edges, so `a:R -- L:b` puts `b` right of `a` and `j:B -- T:c` puts `c` under `j`. A junction is a point the lines meet at. Services joined through a junction were laid out in one row with a line looping under the middle one
 - Flowchart: a subgraph's title no longer hides an edge that crosses its row. The title is written beside the line, and the box widens by what the title needs to stay whole. It is clipped with `…` only where a wider box would reach a neighbour, or the drawing is being fitted to a width
 - Flowchart: a BT chart's subgraph no longer keeps three blank rows at its bottom
 - Flowchart and state: a label with no room in or beside its line is written on blank cells that touch the line, on two or three rows if it has to be, before it is placed anywhere else
