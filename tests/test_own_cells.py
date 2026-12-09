@@ -97,12 +97,43 @@ def lines_cut_by(out: str, label: str) -> list[int]:
     ]
 
 
+def word_cells(out: str, label: str) -> set[tuple[int, int]]:
+    """The cells of each word of *label*, where it is first drawn."""
+    rows = out.splitlines()
+    cells = set()
+    for word in label.split():
+        r = next(i for i, row in enumerate(rows) if word in row)
+        start = rows[r].index(word)
+        cells |= {(r, c) for c in range(start, start + len(word))}
+    return cells
+
+
+def line_into(out: str, label: str) -> set[tuple[int, int]]:
+    """The cells of the straight line that comes down into the box whose
+    label is *label*, from its arrowhead up."""
+    rows = out.splitlines()
+    top, _, left, right = box_of(rows, label)
+    col = next(c for c in range(left, right + 1) if rows[top - 1][c] == "▼")
+    cells, r = set(), top - 1
+    while r >= 0 and col < len(rows[r]) and rows[r][col] in "▼│┃┆┬┼":
+        cells.add((r, col))
+        r -= 1
+    return cells
+
+
 class TestALabelOnlyOnItsOwnLine:
     def test_a_label_covers_no_other_edge(self):
         out = render("flowchart TD\n    n2 -->|check stock levels| n3\n    n2 ==> n4\n    n3 --- n2")
-        assert lines_cut_by(out, "check stock levels") == [], out
+        for word in ("check", "stock", "levels"):
+            assert lines_cut_by(out, word) == [], out
         # The thick edge keeps its run across to n4.
         assert "━" in out, out
+
+    def test_a_label_with_no_room_on_its_line_sits_against_it(self):
+        out = render("flowchart TD\n    n2 -->|check stock levels| n3\n    n2 ==> n4\n    n3 --- n2")
+        label, line = word_cells(out, "check stock levels"), line_into(out, "n3")
+        touching = {(r + dr, c + dc) for r, c in line for dr, dc in ((0, 1), (0, -1), (1, 0), (-1, 0))}
+        assert label & touching, out
 
 
 class TestArrivalsKeepTheOrderOfTheirSources:
