@@ -14,6 +14,11 @@
 - Packet: an explicit `padding_y=2` now means 2; before, 2 was read as "use the packet default"
 
 ### Fixes
+- Flowchart and state: an edge label is written only in its own line or on blank cells. Where it had no room it was written across other edges' lines and arrowheads, and read as their label
+- Flowchart and state: a loop takes a side of its box that no other edge needs, and no other edge runs through it. Next to an edge going back from the same node the loop vanished or merged with that edge
+- Flowchart: edges arriving on the left or right side of a box take slots in the order of where they come from, so a yes/no merge in an LR chart no longer crosses itself
+- Flowchart: labelled edges between the same two nodes each get a lane wide enough for their label
+- Flowchart: a chart with labelled edges into one node is laid out and routed once. It was done twice, which doubled the time of large LR charts
 - Flowchart and state: a node's link to itself is drawn as a loop of its own beside its box, with its label in the loop. The label was written over the box's border, and two loops on one node were drawn as one
 - Flowchart: labelled edges, or edges of different styles, into one node each arrive with their own arrowhead; the node is widened when its side has no room. Four labelled edges showed three arrowheads
 - Flowchart: an edge between a subgraph and one of its own nodes is a short arrow between the subgraph's border and the node. It was drawn through the node
