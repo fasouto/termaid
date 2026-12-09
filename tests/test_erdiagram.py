@@ -313,3 +313,21 @@ class TestQuotedAndStyledEntities:
 
     def test_quoted_entity_alone(self):
         assert "This ❤ Unicode" in render('erDiagram\n    "This ❤ Unicode"')
+
+    def test_style_class_is_not_part_of_the_name(self):
+        out = render("erDiagram\n  CAR:::someclass {\n    string make\n  }\n  HOUSE:::someclass\n"
+                     "  PERSON:::foo ||--|| CAR : owns\n  PERSON o{--|| HOUSE:::bar : has\n"
+                     "  classDef someclass fill:#f96\n  style CAR fill:#f9f")
+        assert ":::" not in out and "someclass" not in out
+        for text in ("CAR", "HOUSE", "PERSON", "string make", "owns", "has"):
+            assert text in out, text
+        d = parse_er_diagram("erDiagram\n  PERSON:::foo ||--|| CAR : owns\n  HOUSE:::bar")
+        assert set(d.entities) == {"PERSON", "CAR", "HOUSE"}
+
+    def test_subgraph_lines_are_not_entities(self):
+        d = parse_er_diagram("erDiagram\n  subgraph title1\n    CUSTOMER\n  end\n"
+                             '  subgraph "Customer Domain"\n    ORDER\n  end')
+        assert set(d.entities) == {"CUSTOMER", "ORDER"}
+
+    def test_end_is_a_name_outside_a_subgraph(self):
+        assert set(parse_er_diagram("erDiagram\n  end ||--|| B : x").entities) == {"end", "B"}
