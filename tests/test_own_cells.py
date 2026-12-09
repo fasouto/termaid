@@ -20,3 +20,59 @@ class TestOneCountOfSideEnds:
         out = render("graph LR\nA-->|yes|C\nB-->|no|C")
         assert len(calls) == 1, out
         assert out.count("►") == 2, out
+
+
+SIDES = "│├┤┃"
+
+
+def box_of(rows: list[str], label: str) -> tuple[int, int, int, int]:
+    """Top row, bottom row, left column and right column of the box whose
+    label is *label*."""
+    mid = next(i for i, r in enumerate(rows) if f" {label} " in r)
+    at = rows[mid].index(f" {label} ")
+    left = max(c for c in range(at) if rows[mid][c] in SIDES)
+    right = min(c for c in range(at + len(label), len(rows[mid])) if rows[mid][c] in SIDES)
+
+    def cell(r: int, c: int) -> str:
+        return rows[r][c] if 0 <= r < len(rows) and c < len(rows[r]) else " "
+
+    top = max(r for r in range(mid) if cell(r, left) in "┌╭")
+    bottom = min(r for r in range(mid, len(rows)) if cell(r, left) in "└╰")
+    return top, bottom, left, right
+
+
+def arrowheads_into(out: str, label: str) -> int:
+    """Arrowheads that point into the box whose label is *label*."""
+    rows = out.splitlines()
+    top, bottom, left, right = box_of(rows, label)
+
+    def cell(r: int, c: int) -> str:
+        return rows[r][c] if 0 <= r < len(rows) and 0 <= c < len(rows[r]) else " "
+
+    return (
+        sum(cell(top - 1, c) == "▼" for c in range(left, right + 1))
+        + sum(cell(bottom + 1, c) == "▲" for c in range(left, right + 1))
+        + sum(cell(r, left - 1) == "►" for r in range(top, bottom + 1))
+        + sum(cell(r, right + 1) == "◄" for r in range(top, bottom + 1))
+    )
+
+
+class TestALoopIsALoopOfItsOwn:
+    def test_a_loop_beside_a_back_edge_is_drawn_in_lr(self):
+        out = render("flowchart LR\n    A[Retry later] -->|yes| B[Send]\n    B --> B\n    B --> A")
+        # The arrival from A, and the loop's own arrowhead.
+        assert arrowheads_into(out, "Send") == 2, out
+        assert arrowheads_into(out, "Retry later") == 1, out
+
+    def test_a_back_edge_does_not_grow_out_of_a_loop(self):
+        out = render(
+            "stateDiagram-v2\n    [*] --> Idle\n    Idle --> Running : start\n"
+            "    Running --> Running : tick\n    Running --> Idle : stop"
+        )
+        assert arrowheads_into(out, "Running") == 2, out
+        assert "┼" not in out and "┴" not in out, out
+
+    def test_a_loop_and_a_back_edge_in_td_keep_apart(self):
+        out = render("graph TD\nA-->B\nB-->B\nB-->A\nB-->C")
+        assert arrowheads_into(out, "B") == 2, out
+        assert "┼" not in out and "┴" not in out, out
