@@ -33,15 +33,15 @@ _ANNOTATION_LINE_RE = re.compile(r"^\s*<<(\w+)>>\s+" + _NAME + r"\s*$")
 _COLON_MEMBER_RE = re.compile(r"^\s*" + _NAME + _GENERIC + r"\s*:\s*(.+?)\s*$")
 
 # Relationship regex
-# Left markers: <|, <, *, o  (longest first)
+# Left markers: <|, (), <, *, o  (longest first; () is a lollipop interface)
 # Line types: --, ..
-# Right markers: |>, >, *, o  (longest first)
+# Right markers: |>, (), >, *, o  (longest first)
 _REL_RE = re.compile(
     r'^\s*' + _NAME + _GENERIC + r'\s*'      # source
     r'(?:"([^"]*)"\s*)?'                     # optional source cardinality, with the blanks after it
-    r'((?:<\||[<*o])?)'                      # left marker
+    r'((?:<\||\(\)|[<*o])?)'                 # left marker
     r'(--|\.\.)'                           # line style
-    r'((?:\|>|[>*o])?)'                      # right marker
+    r'((?:\|>|\(\)|[>*o])?)'                 # right marker
     r'\s*(?:"([^"]*)"\s*)?'                  # optional target cardinality, with the blanks after it
     + _NAME + _GENERIC +                     # target
     r'(?:\s*:\s*(.+?))?\s*$'                 # optional label

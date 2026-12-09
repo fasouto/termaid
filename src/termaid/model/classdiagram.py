@@ -29,8 +29,8 @@ class ClassDef:
 class Relationship:
     source: str
     target: str
-    source_marker: str = ""            # "<|", "*", "o", "<", ""
-    target_marker: str = ""            # "|>", "*", "o", ">", ""
+    source_marker: str = ""            # "<|", "*", "o", "<", "()", ""
+    target_marker: str = ""            # "|>", "*", "o", ">", "()", ""
     line_style: str = "solid"          # "solid" or "dashed"
     label: str = ""
     source_card: str = ""              # "1", "0..*", etc.

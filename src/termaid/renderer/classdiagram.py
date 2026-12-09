@@ -159,6 +159,8 @@ def _marker_char(marker: str, toward: str, cs: CharSet, use_ascii: bool) -> str:
         return "*" if use_ascii else "◆"
     if marker == "o":
         return "o" if use_ascii else "◇"
+    if marker == "()":
+        return cs.circle_endpoint
     return ""
 
 
