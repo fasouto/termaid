@@ -159,6 +159,8 @@ def _marker_char(marker: str, toward: str, cs: CharSet, use_ascii: bool) -> str:
         return "*" if use_ascii else "◆"
     if marker == "o":
         return "o" if use_ascii else "◇"
+    if marker == "()":
+        return cs.circle_endpoint
     return ""
 
 
@@ -328,7 +330,7 @@ def render_class_diagram(diagram: ClassDiagram, *, use_ascii: bool = False, padd
                 put_label(canvas, at, text)
 
     for title, top, left, _, _ in frames:
-        canvas.put_text(top, left + 2, f" {title} ", style="subgraph_label")
+        canvas.put_text(top, left + 3, title, style="subgraph_label", overwrite_spaces=True)
 
     for name, (x, y) in lay.positions.items():
         if name in notes:

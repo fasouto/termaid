@@ -9,14 +9,21 @@ from ..utils import line_breaks
 # A class name: a word, or any text in backticks (`User Account`)
 _NAME = r"(\w+|`[^`]+`)"
 
+# An optional generic after a name in a relationship or member line:
+# Foo~T~, Foo~List~int~~ (one level of nesting)
+_GENERIC = r"(?:~((?:[^~\s]|~[^~\s]+~)+)~)?"
+
 # Direction line
 _DIRECTION_RE = re.compile(r"^\s*direction\s+(TB|LR|BT|RL|TD)\s*$", re.IGNORECASE)
+
+# A style class (Animal:::cls) is read and dropped
+_STYLE_CLASS = r'(?:\s*:::[\w-]+)?'
 
 # Class definition: name, generic (~T~), label (["Fast car"]), annotation,
 # then an optional opening brace for a body
 _CLASS_RE = re.compile(
-    r'^\s*class\s+' + _NAME + r'(?:\s*~(.+?)~(?=[\s\[<{]|$))?'
-    r'(?:\s*\["([^"]*)"\])?(?:\s*(<<\w+>>))?\s*(\{)?\s*$'
+    r'^\s*class\s+' + _NAME + r'(?:\s*~(.+?)~(?=[\s\[<{:]|$))?' + _STYLE_CLASS +
+    r'(?:\s*\["([^"]*)"\])?' + _STYLE_CLASS + r'(?:\s*(<<\w+>>))?\s*(\{)?\s*$'
 )
 
 # Annotation inside brace body: <<interface>>
@@ -26,20 +33,20 @@ _ANNOTATION_RE = re.compile(r"^\s*<<(\w+)>>\s*$")
 _ANNOTATION_LINE_RE = re.compile(r"^\s*<<(\w+)>>\s+" + _NAME + r"\s*$")
 
 # Colon member outside of brace body: ClassName : +memberName
-_COLON_MEMBER_RE = re.compile(r"^\s*" + _NAME + r"\s*:\s*(.+?)\s*$")
+_COLON_MEMBER_RE = re.compile(r"^\s*" + _NAME + _GENERIC + r"\s*:\s*(.+?)\s*$")
 
 # Relationship regex
-# Left markers: <|, <, *, o  (longest first)
+# Left markers: <|, (), <, *, o  (longest first; () is a lollipop interface)
 # Line types: --, ..
-# Right markers: |>, >, *, o  (longest first)
+# Right markers: |>, (), >, *, o  (longest first)
 _REL_RE = re.compile(
-    r'^\s*' + _NAME + r'\s*'                  # source
+    r'^\s*' + _NAME + _GENERIC + _STYLE_CLASS + r'\s*'  # source
     r'(?:"([^"]*)"\s*)?'                     # optional source cardinality, with the blanks after it
-    r'((?:<\||[<*o])?)'                      # left marker
+    r'((?:<\||\(\)|[<*o])?)'                 # left marker
     r'(--|\.\.)'                           # line style
-    r'((?:\|>|[>*o])?)'                      # right marker
+    r'((?:\|>|\(\)|[>*o])?)'                 # right marker
     r'\s*(?:"([^"]*)"\s*)?'                  # optional target cardinality, with the blanks after it
-    + _NAME +                                # target
+    + _NAME + _GENERIC + _STYLE_CLASS +      # target
     r'(?:\s*:\s*(.+?))?\s*$'                 # optional label
 )
 
@@ -53,8 +60,8 @@ _NOTE_RE = re.compile(
     r'^\s*note\s+"([^"]*)"\s*$', re.IGNORECASE
 )
 
-# Namespace block opener: namespace BaseShapes {
-_NAMESPACE_RE = re.compile(r"^\s*namespace\s+(\S+?)\s*\{\s*$")
+# Namespace block opener: namespace BaseShapes {, namespace Auth["Auth Service"] {
+_NAMESPACE_RE = re.compile(r'^\s*namespace\s+([^\s\[{]+)(?:\s*\["([^"]*)"\])?\s*\{\s*$')
 
 # Lines to skip silently
 _SKIP_RE = re.compile(
@@ -137,6 +144,17 @@ def _ensure_class(diagram: ClassDiagram, name: str) -> None:
         diagram.classes[name] = ClassDef(name=name)
 
 
+def _class_ref(diagram: ClassDiagram, token: str, generic: str | None) -> str:
+    """The class a name token refers to, created on first mention; a generic
+    (Foo~T~) names the class Foo shown as Foo<T> unless it has a label."""
+    name = _name(token)
+    _ensure_class(diagram, name)
+    cls = diagram.classes[name]
+    if generic and not cls.label:
+        cls.label = name + "<" + _generics(generic) + ">"
+    return name
+
+
 def parse_class_diagram(text: str) -> ClassDiagram:
     """Parse a Mermaid class diagram source into a ClassDiagram model."""
     # Strip YAML frontmatter
@@ -158,8 +176,9 @@ def parse_class_diagram(text: str) -> ClassDiagram:
 
         m = _NAMESPACE_RE.match(stripped)
         if m:
-            namespaces.append(m.group(1))
-            diagram.namespaces.setdefault(m.group(1), [])
+            title = m.group(2) or m.group(1)
+            namespaces.append(title)
+            diagram.namespaces.setdefault(title, [])
             continue
 
         # Skip unsupported constructs (with warning)
@@ -241,17 +260,14 @@ def parse_class_diagram(text: str) -> ClassDiagram:
         # Relationship
         m = _REL_RE.match(stripped)
         if m:
-            source = _name(m.group(1))
-            source_card = m.group(2) or ""
-            left_marker = m.group(3) or ""
-            line = m.group(4)
-            right_marker = m.group(5) or ""
-            target_card = m.group(6) or ""
-            target = _name(m.group(7))
-            label = line_breaks((m.group(8) or "").strip(), " ")
-
-            _ensure_class(diagram, source)
-            _ensure_class(diagram, target)
+            source = _class_ref(diagram, m.group(1), m.group(2))
+            source_card = m.group(3) or ""
+            left_marker = m.group(4) or ""
+            line = m.group(5)
+            right_marker = m.group(6) or ""
+            target_card = m.group(7) or ""
+            target = _class_ref(diagram, m.group(8), m.group(9))
+            label = line_breaks((m.group(10) or "").strip(), " ")
 
             line_style = "dashed" if ".." in line else "solid"
 
@@ -270,10 +286,8 @@ def parse_class_diagram(text: str) -> ClassDiagram:
         # Colon member: ClassName : member
         m = _COLON_MEMBER_RE.match(stripped)
         if m:
-            class_name = _name(m.group(1))
-            member_text = m.group(2)
-            _ensure_class(diagram, class_name)
-            diagram.classes[class_name].members.append(_parse_member_text(member_text))
+            class_name = _class_ref(diagram, m.group(1), m.group(2))
+            diagram.classes[class_name].members.append(_parse_member_text(m.group(3)))
             continue
 
         # Unrecognized line

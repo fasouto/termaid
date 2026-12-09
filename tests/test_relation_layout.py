@@ -214,6 +214,29 @@ class TestLineOrder:
         )
         assert "┼" not in out
 
+    def test_a_line_leaving_where_another_arrives_does_not_share_its_cells(self, monkeypatch):
+        # N1's line up to N3 leaves on the row where N5's line arrives at N6:
+        # each keeps its own cells instead of running along the other's.
+        from termaid.renderer import erdiagram
+        layouts = []
+
+        def keep(*args):
+            layouts.append(layout(*args))
+            return layouts[-1]
+
+        monkeypatch.setattr(erdiagram, "layout", keep)
+        render("erDiagram\n  direction LR\n  N5 ||--o{ N3 : r\n  N1 }|--o| N3 : r\n  N3 }o--|{ N5 : x\n"
+               "  N1 ||--o| N2 : has\n  N1 }|--|{ N6 : x\n  N5 }o--|{ N1 : x\n  N5 |o--|{ N6 : x")
+        (lay,) = layouts
+        owner: dict[tuple[int, int, bool], int] = {}
+        for i, route in enumerate(lay.routes):
+            for (r1, c1), (r2, c2) in zip(route.points, route.points[1:]):
+                flat = r1 == r2
+                lo, hi = sorted((c1, c2) if flat else (r1, r2))
+                for k in range(lo + 1, hi):
+                    cell = (r1, k, True) if flat else (k, c1, False)
+                    assert owner.setdefault(cell, i) == i, (cell, owner[cell], i)
+
 
 class TestAscii:
     def _marker_row(self, src: str) -> str:

@@ -9,18 +9,19 @@ from ..utils import line_breaks
 # Direction line
 _DIRECTION_RE = re.compile(r"^\s*direction\s+(TB|LR|BT|RL|TD)\s*$", re.IGNORECASE)
 
-# Entity with brace body: CUSTOMER { or p[Person] {
-_ENTITY_BRACE_RE = re.compile(
-    r'^\s*(\w+(?:-\w+)*)(?:\[("[^"]*"|\w+)\])?\s*\{\s*$'
+# An entity name, bare or quoted: CUSTOMER, LINE-ITEM, "DELIVERY ADDRESS".
+# A style class after it (PERSON:::foo) is read and dropped.
+_STYLE_CLASS = r'(?::::[\w-]+)?'
+_QUOTED_ENTITY = r'(?:"([^"]+)"|(\w+(?:-\w+)*))' + _STYLE_CLASS
+
+# An entity on its own line, with an optional alias and body:
+# CUSTOMER, p[Person] {, "Customer Account" {
+_ENTITY_RE = re.compile(
+    r'^\s*' + _QUOTED_ENTITY + r'(?:\[("[^"]*"|\w+)\])?' + _STYLE_CLASS + r'\s*(\{)?\s*$'
 )
 
-# Standalone entity (just a name, no braces): CUSTOMER
-_ENTITY_STANDALONE_RE = re.compile(
-    r'^\s*(\w+(?:-\w+)*)(?:\[("[^"]*"|\w+)\])?\s*$'
-)
-
-# Quoted entity name in relationship: "DELIVERY ADDRESS"
-_QUOTED_ENTITY = r'(?:"([^"]+)"|(\w+(?:-\w+)*))'
+# Subgraphs are not drawn; their entities are
+_SUBGRAPH_RE = re.compile(r"^\s*subgraph\b")
 
 # Attribute inside entity body: type name [PK|FK|UK[, PK|FK|UK]] ["comment"]
 _ATTR_RE = re.compile(
@@ -29,16 +30,15 @@ _ATTR_RE = re.compile(
     r'(?:\s+"([^"]*)")?\s*$'
 )
 
-# Relationship regex (symbol-based)
-# Left cardinality: || |o }| }o
-# Line: -- or ..
-# Right cardinality: || o| |{ o{
+# Relationship regex (symbol-based). Any cardinality mark may stand on
+# either side, and the blanks around the marks are optional: A||--o{B : x
+_CARD = r'(\|\||\|o|o\||\}\||\|\{|\}o|o\{)'
 _REL_RE = re.compile(
-    r'^\s*' + _QUOTED_ENTITY + r'\s+'
-    r'([|}][|o])'            # left cardinality
-    r'(--|\.\.)' +           # line style
-    r'([o|][|{])'            # right cardinality
-    r'\s+' + _QUOTED_ENTITY +
+    r'^\s*' + _QUOTED_ENTITY + r'\s*'
+    + _CARD +
+    r'(--|\.\.)'
+    + _CARD +
+    r'\s*' + _QUOTED_ENTITY +
     r'\s*:\s*(.+?)\s*$'
 )
 
@@ -114,6 +114,7 @@ def parse_er_diagram(text: str) -> ERDiagram:
     diagram = ERDiagram()
     lines = text.split("\n")
     i = 0
+    open_subgraphs = 0
 
     while i < len(lines):
         stripped = lines[i].strip()
@@ -129,6 +130,13 @@ def parse_er_diagram(text: str) -> ERDiagram:
 
         # Closing brace (stray)
         if stripped == "}":
+            continue
+
+        if _SUBGRAPH_RE.match(stripped):
+            open_subgraphs += 1
+            continue
+        if stripped == "end" and open_subgraphs:
+            open_subgraphs -= 1
             continue
 
         # Direction
@@ -195,15 +203,17 @@ def parse_er_diagram(text: str) -> ERDiagram:
                 ))
                 continue
 
-        # Entity with brace body
-        m = _ENTITY_BRACE_RE.match(stripped)
-        if m:
-            entity_name = m.group(1)
-            alias = (m.group(2) or "").strip('"')
+        # An entity on its own line, with or without a body
+        m = _ENTITY_RE.match(stripped)
+        if m and m.group(2) != "direction":
+            entity_name = _entity_name(m.group(1), m.group(2))
+            alias = (m.group(3) or "").strip('"')
             _ensure_entity(diagram, entity_name)
             entity = diagram.entities[entity_name]
             if alias:
                 entity.alias = alias
+            if not m.group(4):
+                continue
 
             # Read body lines until closing brace
             while i < len(lines):
@@ -227,18 +237,6 @@ def parse_er_diagram(text: str) -> ERDiagram:
                         keys=keys,
                         comment=comment,
                     ))
-            continue
-
-        # Standalone entity (just a name on its own line, possibly with alias)
-        m = _ENTITY_STANDALONE_RE.match(stripped)
-        if m:
-            entity_name = m.group(1)
-            alias = (m.group(2) or "").strip('"')
-            # Don't match keywords
-            if entity_name.lower() not in ("erdiagram", "direction"):
-                _ensure_entity(diagram, entity_name)
-                if alias:
-                    diagram.entities[entity_name].alias = alias
             continue
 
         # Unrecognized line

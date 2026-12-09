@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from termaid import render
+from termaid.parser.classdiagram import parse_class_diagram
 
 
 class TestClassNames:
@@ -28,6 +29,85 @@ class TestClassNames:
         assert "List<List<int>>" in out
         assert "~" not in out
 
+    def test_generic_on_either_side_of_a_relationship(self):
+        for src in ("Foo~T~ <|-- Bar", "Foo~T~ --> Bar", "Bar --|> Foo~T~", "Bar<|--Foo~T~"):
+            d = parse_class_diagram("classDiagram\n  " + src)
+            assert set(d.classes) == {"Foo", "Bar"}, src
+            assert len(d.relationships) == 1, src
+            out = render("classDiagram\n  " + src)
+            assert "Foo<T>" in out and "Bar" in out and "~" not in out, src
+
+    def test_generic_relationship_beside_others_keeps_every_class(self):
+        out = render("classDiagram\n  Bar --|> Foo~T~\n  Baz --> Bar")
+        assert "Foo<T>" in out and "Bar" in out and "Baz" in out
+
+    def test_generic_declared_then_related(self):
+        out = render("classDiagram\n  class Foo~T~\n  Foo~T~ <|-- Bar")
+        assert "Foo<T>" in out and "Bar" in out
+
+    def test_nested_generic_in_a_relationship_and_member(self):
+        out = render("classDiagram\n  Foo~List~int~~ --> Bar\n  Foo~List~int~~ : +int size")
+        assert "Foo<List<int>>" in out and "+int size" in out and "Bar" in out
+
+
+class TestLollipop:
+    def test_lollipop_on_either_end(self):
+        for src in ("E ()-- F", "F --() E"):
+            d = parse_class_diagram("classDiagram\n  " + src)
+            assert set(d.classes) == {"E", "F"}, src
+            assert len(d.relationships) == 1, src
+            out = render("classDiagram\n  " + src)
+            assert "E" in out and "F" in out and "○" in out and "()" not in out, src
+
+    def test_lollipop_is_drawn_at_the_interface(self):
+        lines = render("classDiagram\n  E ()-- F").splitlines()
+        e_row = next(i for i, line in enumerate(lines) if "E" in line)
+        f_row = next(i for i, line in enumerate(lines) if "F" in line)
+        circle_row = next(i for i, line in enumerate(lines) if "○" in line)
+        assert abs(circle_row - e_row) < abs(circle_row - f_row)
+
+    def test_lollipop_in_ascii(self):
+        out = render("classDiagram\n  E ()-- F", use_ascii=True)
+        assert "E" in out and "F" in out and "o" in out
+
+    def test_lollipops_beside_a_class_body(self):
+        out = render("classDiagram\n  class Class01 {\n    int amount\n  }\n"
+                     "  Class01 --() bar\n  Class02 --() bar\n  foo ()-- Class01")
+        for name in ("Class01", "Class02", "bar", "foo", "int amount"):
+            assert name in out, name
+
+
+class TestStyleClasses:
+    def test_style_class_on_a_bare_class(self):
+        d = parse_class_diagram("classDiagram\n  class Animal:::cls\n  class Dog")
+        assert set(d.classes) == {"Animal", "Dog"}
+        out = render("classDiagram\n  class Animal:::cls\n  class Dog")
+        assert "Animal" in out and "Dog" in out and ":::" not in out
+
+    def test_style_class_with_a_body(self):
+        out = render("classDiagram\n  class Animal:::cls {\n    +int age\n  }\n  Animal <|-- Dog")
+        assert "Animal" in out and "+int age" in out and "Dog" in out and "cls" not in out
+
+    def test_style_class_with_a_label_or_generic(self):
+        for src, shown in (('class Animal["Label"]:::cls', "Label"),
+                           ('class Animal:::cls["Label"]', "Label"),
+                           ("class Box~T~:::cls", "Box<T>")):
+            d = parse_class_diagram("classDiagram\n  " + src)
+            assert len(d.classes) == 1, src
+            out = render("classDiagram\n  " + src)
+            assert shown in out and "cls" not in out, src
+
+    def test_style_class_in_a_relationship(self):
+        d = parse_class_diagram("classDiagram\n  Animal:::cls <|-- Dog:::other")
+        assert set(d.classes) == {"Animal", "Dog"}
+        assert len(d.relationships) == 1
+
+    def test_style_lines_are_ignored(self):
+        d = parse_class_diagram("classDiagram\n  class A\n  class B\n  cssClass \"A,B\" cls\n"
+                                "  style A fill:#f9f\n  classDef cls fill:#f00\n  A --> B")
+        assert set(d.classes) == {"A", "B"}
+        assert len(d.relationships) == 1
+
 
 class TestBreaksAndNamespaces:
     def test_br_in_note_and_label(self):
@@ -45,3 +125,9 @@ class TestBreaksAndNamespaces:
         )
         assert "BaseShapes" in out
         assert "Triangle" in out and "Rectangle" in out
+
+    def test_namespace_label_is_its_title(self):
+        out = render('classDiagram\n  namespace Auth["Authentication Service"] {\n'
+                     "    class UserService {\n      +login()\n    }\n  }")
+        assert "Authentication Service" in out and "UserService" in out and "+login()" in out
+        assert "Auth[" not in out
