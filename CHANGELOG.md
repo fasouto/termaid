@@ -10,6 +10,18 @@
 - Packet: an explicit `padding_y=2` now means 2; before, 2 was read as "use the packet default"
 
 ### Fixes
+- CLI: a parser's warnings are printed on stderr, as text or with `--diagnostics-format json`, and the drawing is still printed. They were recorded and never shown: a dropped packet field, a line that is not understood, a quadrant point outside 0..1
+- gitGraph: a `merge` of an unknown branch or of the current branch adds no commit and gives a warning, and the frontmatter `config: gitGraph: mainBranchName` is read
+- Quadrant: a point outside 0..1 is drawn at the edge with a warning. A negative one was dropped
+- Block: a label with `<` or `>` in it (`a["x < y"]`) is kept whole, and a link from a block with a quoted label is drawn. A `space` no longer shares an id with another, which could make a block inside a group vanish
+- Gantt: a task written with one date ends on that date and starts when the task before it ends, and `after` reads an id with a dash in it (`after task-one`). Neither task was drawn
+- Sequence: a note over one participant that is wider than the gaps beside it widens those gaps, and no longer covers the neighbouring lifelines
+- `--json` input: a value that is not a number keeps its place as 0, a comma in a category no longer splits it, a quote in a label no longer drops the slice, and flowchart names and labels are quoted, so `-->` or `|` in one is text
+- `render_rich` and `render_styled`: `style` and `classDef` colours apply as written. A colour name such as `red` gave an invalid style; `stroke` was dropped; a fill coloured only the border; a theme's background hid a fill; a `style` on a subgraph did nothing
+- `--markdown`: a byte order mark at the start of the file no longer hides a fence on the first line
+- `partial=True`: a source that starts with frontmatter, a directive or a comment is read as its real diagram type
+- Claude Code hook: a line with no line break is held up to 8,192 characters, like a block, and shown as written past that
+- Treemap: a value too large to be a number is left out with a warning. It raised from `render()`
 - ER: a relationship is read with every cardinality mark on either side (`o|`, `|{` and the others), with `--` or `..`, with or without blanks around it. `A||--o{B : x` and `A o|--|| B : x` drew nothing. A quoted entity name keeps its attributes, and `NAME:::class` and `subgraph` lines no longer break the diagram
 - Class: a generic on either side of a relationship is read, so `Foo~T~ <|-- Bar` draws `Foo<T>` above `Bar`. It drew nothing
 - Class: a lollipop interface, `E ()-- F`, is drawn as a line ending in `○`. `class Animal:::cls` is read as the class `Animal`, with or without a body; the class was dropped
