@@ -32,19 +32,19 @@ def fit_boxes_to_labels(layout: GridLayout) -> None:
 
     A box's grid cells are as wide as the widest label in its column and as
     tall as the tallest in its row, so without this a short label sits in a
-    wide, empty box. The box keeps its centre, so straight edges stay
-    straight; each side shrinks by the same amount, so an odd difference is
-    rounded up to the next even one. Edges into a side are routed to the
-    cells' border and moved onto the box's after routing.
+    wide, empty box. The box's middle row and column stay on the cells'
+    centre, where straight edges run, so a box beside a taller shape keeps
+    its label on its edges' row rather than growing a row. Edges into a
+    side are routed to the cells' border and moved onto the box's after
+    routing.
     """
     for nid, p in layout.placements.items():
         inner_w, inner_h = layout.label_sizes.get(nid, (p.draw_width, p.draw_height))
         width = min(p.draw_width, max(inner_w + 2, MIN_BOX_WIDTH))
         height = min(p.draw_height, inner_h + 2)
-        width += (p.draw_width - width) % 2
-        height += (p.draw_height - height) % 2
-        p.draw_x += (p.draw_width - width) // 2
-        p.draw_y += (p.draw_height - height) // 2
+        # The box's middle goes where its edges meet the cells' centre.
+        p.draw_x += p.draw_width // 2 - width // 2
+        p.draw_y += p.draw_height // 2 - height // 2
         p.draw_width, p.draw_height = width, height
 
 

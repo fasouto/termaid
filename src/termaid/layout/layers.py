@@ -12,6 +12,22 @@ from ..graph.model import Edge, Graph, Subgraph
 from .grid import STRIDE, GridLayout
 
 
+def joins_own_member(graph: Graph, e: Edge) -> bool:
+    """Whether an edge runs between a subgraph and a node inside it. Such
+    an edge is drawn across the subgraph's border and ranks nothing."""
+    if e.source_is_subgraph == e.target_is_subgraph:
+        return False
+    sg = graph.find_subgraph_by_id(e.source if e.source_is_subgraph else e.target)
+    member = e.target if e.source_is_subgraph else e.source
+    stack = [sg] if sg else []
+    while stack:
+        current = stack.pop()
+        if member in current.node_ids:
+            return True
+        stack.extend(current.children)
+    return False
+
+
 def expand_subgraph_edges(graph: Graph) -> list[Edge]:
     """Create virtual node-to-node edges for edges with subgraph endpoints.
 
@@ -71,7 +87,8 @@ def assign_layers(graph: Graph, drawn: list[Edge] | None = None) -> dict[str, in
     # one, so its edges all point down the flow. Edges in definition order,
     # so which edge of a cycle turns back does not depend on hash order.
     forward = _without_back_edges(
-        graph.node_order, [e for e in graph.edges if not e.is_self_reference],
+        graph.node_order,
+        [e for e in graph.edges if not e.is_self_reference and not joins_own_member(graph, e)],
     )
     links = list(dict.fromkeys((e.source, e.target) for e in forward))
     layers = _relax(graph, links, edge_min_lengths)

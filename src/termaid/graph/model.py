@@ -137,6 +137,7 @@ class Graph:
             existing = self.nodes[node.id]
             if node.label != node.id and existing.label == existing.id:
                 existing.label = node.label
+                existing.label_segments = node.label_segments
             if node.shape != NodeShape.RECTANGLE:
                 existing.shape = node.shape
             if node.style_class:

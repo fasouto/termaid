@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from ..graph.model import Direction, Graph, Subgraph
 from ..utils import display_width
+from .placement import loop_reach, self_loops
 from .grid import (
     SG_BORDER_PAD,
     SG_GAP_PER_LEVEL,
@@ -33,6 +34,7 @@ def expand_gaps_for_subgraphs(
         return frozenset(chain)
 
     node_chains = {nid: _get_chain(nid) for nid in graph.node_order}
+    loops = self_loops(graph)
 
     is_vertical = direction in (Direction.TB, Direction.TD)
 
@@ -88,20 +90,26 @@ def expand_gaps_for_subgraphs(
         pos1 = sorted_cross[i]
         pos2 = sorted_cross[i + 1]
 
-        inner1: set[str] = set()
-        for nid in cross_groups[pos1]:
-            sg = graph.find_subgraph_for_node(nid)
-            if sg:
-                inner1.add(sg.id)
-
-        inner2: set[str] = set()
-        for nid in cross_groups[pos2]:
-            sg = graph.find_subgraph_for_node(nid)
-            if sg:
-                inner2.add(sg.id)
-
-        if (inner1 or inner2) and inner1 != inner2:
-            extra = 8  # Space for two subgraph borders + gap
+        # The borders in this gap: of subgraphs only the nodes before it
+        # are in (closing), and only the nodes after it (opening). Two
+        # siblings meet with one of each. In LR a nested box ends or
+        # starts with one alone, which needs only its own side's room; in
+        # TD the room past a closing border also holds a wide title.
+        chains1 = frozenset().union(*(node_chains[nid] for nid in cross_groups[pos1]))
+        chains2 = frozenset().union(*(node_chains[nid] for nid in cross_groups[pos2]))
+        closing, opening = len(chains1 - chains2), len(chains2 - chains1)
+        if closing or opening:
+            if is_vertical:
+                extra = 8
+            else:
+                # Each closing border: its padding and line; each opening
+                # one its title rows too; and a blank row between.
+                extra = 3 * closing + 5 * opening + 1 - bool(closing and opening)
+            # Past any loops beside the nodes before it.
+            extra += max(
+                (loop_reach(e) if is_vertical else 3 for nid in cross_groups[pos1] for e in loops.get(nid, ())),
+                default=0,
+            )
             gap_start = pos1 + 2
             gap_end = pos2 - 2
             for gap in range(gap_start, gap_end + 1):
@@ -123,6 +131,9 @@ def compute_subgraph_bounds(
     *title_caps* maps a subgraph id to the widest its title may make its box.
     """
     title_caps = title_caps or {}
+    loops = self_loops(graph)
+    vertical = graph.direction.normalized().is_vertical
+
     def _compute(sg: Subgraph) -> SubgraphBounds | None:
         # Recursively compute children first
         child_bounds: list[SubgraphBounds] = []
@@ -162,6 +173,16 @@ def compute_subgraph_bounds(
 
         if min_x == float("inf"):
             return None
+
+        # A node's loops run out beside its box, inside the subgraph.
+        for nid, node_loops in loops.items():
+            p = layout.placements.get(nid)
+            if p is None or nid not in all_node_ids:
+                continue
+            if vertical:
+                max_x = max(max_x, p.draw_x + p.draw_width + max(loop_reach(e) for e in node_loops))
+            else:
+                max_y = max(max_y, p.draw_y + p.draw_height + 2)
 
         # A straight vertical edge inside the box gets its label on the
         # left of its line, so the box holds that label as content.
