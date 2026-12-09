@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Behavior changes
+- Flowchart, state and architecture: a box is as wide as its own label needs, and never narrower than 9 columns. Boxes were stretched to the widest box of their column or layer, so a short label could sit in a very wide box
+- Flowchart, state and architecture: boxes are 3 rows tall by default. `padding_y` (`--padding-y`) now defaults to 0; pass 2 for the 5-row boxes of earlier versions. A box keeps more rows where it needs them: a label of several lines, a cylinder's lid, a double circle's inner ring, or two edges arriving on one side
+- Flowchart and state: an edge label sits in its own line (`──yes──►`) by default, so it cannot be read as the label of the edge beside it. A label that has no room there goes beside its line as before. `--no-inline-edge-labels`, or `inline_edge_labels=False`, gives the earlier placement for every label
+- Flowchart and state: an edge that goes back against the flow runs on the side where it crosses fewer edges
+- Packet: an explicit `padding_y=2` now means 2; before, 2 was read as "use the packet default"
+
 ### Fixes
 - ER: a relationship is read with every cardinality mark on either side (`o|`, `|{` and the others), with `--` or `..`, with or without blanks around it. `A||--o{B : x` and `A o|--|| B : x` drew nothing. A quoted entity name keeps its attributes, and `NAME:::class` and `subgraph` lines no longer break the diagram
 - Class: a generic on either side of a relationship is read, so `Foo~T~ <|-- Bar` draws `Foo<T>` above `Bar`. It drew nothing
