@@ -77,6 +77,38 @@ class TestLollipop:
             assert name in out, name
 
 
+class TestStyleClasses:
+    def test_style_class_on_a_bare_class(self):
+        d = parse_class_diagram("classDiagram\n  class Animal:::cls\n  class Dog")
+        assert set(d.classes) == {"Animal", "Dog"}
+        out = render("classDiagram\n  class Animal:::cls\n  class Dog")
+        assert "Animal" in out and "Dog" in out and ":::" not in out
+
+    def test_style_class_with_a_body(self):
+        out = render("classDiagram\n  class Animal:::cls {\n    +int age\n  }\n  Animal <|-- Dog")
+        assert "Animal" in out and "+int age" in out and "Dog" in out and "cls" not in out
+
+    def test_style_class_with_a_label_or_generic(self):
+        for src, shown in (('class Animal["Label"]:::cls', "Label"),
+                           ('class Animal:::cls["Label"]', "Label"),
+                           ("class Box~T~:::cls", "Box<T>")):
+            d = parse_class_diagram("classDiagram\n  " + src)
+            assert len(d.classes) == 1, src
+            out = render("classDiagram\n  " + src)
+            assert shown in out and "cls" not in out, src
+
+    def test_style_class_in_a_relationship(self):
+        d = parse_class_diagram("classDiagram\n  Animal:::cls <|-- Dog:::other")
+        assert set(d.classes) == {"Animal", "Dog"}
+        assert len(d.relationships) == 1
+
+    def test_style_lines_are_ignored(self):
+        d = parse_class_diagram("classDiagram\n  class A\n  class B\n  cssClass \"A,B\" cls\n"
+                                "  style A fill:#f9f\n  classDef cls fill:#f00\n  A --> B")
+        assert set(d.classes) == {"A", "B"}
+        assert len(d.relationships) == 1
+
+
 class TestBreaksAndNamespaces:
     def test_br_in_note_and_label(self):
         out = render(
