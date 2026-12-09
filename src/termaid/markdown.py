@@ -43,8 +43,11 @@ def split_markdown(text: str) -> list[Segment]:
     segments with ``\n`` gives back the input exactly. The ``\r`` is
     dropped from the diagram source itself. Files opened in text mode
     arrive with LF endings, but piped stdin keeps CRLF.
+
+    A byte order mark at the start is dropped, so it cannot hide a fence
+    on the first line.
     """
-    lines = text.split("\n")
+    lines = text.removeprefix("\ufeff").split("\n")
     segments: list[Segment] = []
     pending: list[str] = []
 

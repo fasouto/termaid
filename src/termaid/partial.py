@@ -41,11 +41,11 @@ _MAX_PARTIAL_LINE = 1000
 
 
 def _diagram_kind(text: str) -> str:
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped and not stripped.startswith("%%") and stripped != "---":
-            return stripped.split()[0]
-    return ""
+    """The first word of the diagram, after its frontmatter, directives and comments."""
+    from . import _prepare_source, _skip_directives
+
+    words = _skip_directives(_prepare_source(text)).split(None, 1)
+    return words[0] if words else ""
 
 
 def _outside_and_stack(line: str) -> tuple[str, list[str]]:
