@@ -16,6 +16,7 @@ from ..layout.grid import (
     SG_BORDER_PAD, GridLayout, NodePlacement, SubgraphBounds, compute_layout,
 )
 from ..layout.layers import BusKey, backward_subgraph_nodes, bus_edges
+from ..layout.placement import loop_reach, self_loops
 from .pathfinder import find_path, simplify_path
 
 
@@ -197,6 +198,7 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
         for node_id in src_ids | tgt_ids:
             edges_on.setdefault(node_id, set()).add(j)
 
+    loops = self_loops(graph)
     order = _routing_order(graph, layout, buses)
     for pos, i in enumerate(order):
         edge = graph.edges[i]
@@ -207,7 +209,7 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
             continue
 
         if edge.is_self_reference and not edge.source_is_subgraph:
-            re = _route_self_edge(edge, src, layout, direction)
+            re = _route_self_edge(edge, src, loops[edge.source], vertical)
             re.index = i
             routed.append(re)
             continue
@@ -1498,36 +1500,42 @@ def _route_edge(
 def _route_self_edge(
     edge: Edge,
     src: NodePlacement,
-    layout: GridLayout,
-    direction: Direction,
+    node_loops: list[Edge],
+    vertical: bool,
 ) -> RoutedEdge:
-    """Route a self-referencing edge (A --> A).
+    """Route a self-referencing edge (A --> A) as a loop of its own beside
+    its box, across the flow from where other edges come and go.
 
-    Self-edge loops out from the top, goes right, comes back down to the right side.
+    In TD each loop leaves the right side and comes back a row lower, the
+    loops stacked down the side. In LR each loop leaves the bottom and
+    comes back up a few columns on, the loops side by side under the box.
+    A labelled loop runs out far enough for its label to sit in its run.
     """
+    k = next(k for k, e in enumerate(node_loops) if e is edge)
     gc = src.grid
-
-    # Loop: top → above-right → right → back to top-right area
-    # Grid path: exit top, go up, go right, go down, enter right side
-    path = [
-        (gc.col, gc.row - 1),      # top border of node
-        (gc.col, gc.row - 2),      # one cell above
-        (gc.col + 2, gc.row - 2),  # above and to the right
-        (gc.col + 2, gc.row),      # right and level with center
-        (gc.col + 1, gc.row),      # right border of node
-    ]
-    start_dir = AttachDir.TOP
-    end_dir = AttachDir.RIGHT
-
-    draw_path = [layout.grid_to_draw_center(c, r) for c, r in path]
-    occupied = set(path)
+    if vertical:
+        x = src.draw_x + src.draw_width - 1
+        y = src.draw_y + 1 + 2 * k
+        far = x + loop_reach(edge)
+        draw_path = [(x, y), (far, y), (far, y + 1), (x, y + 1)]
+        side = AttachDir.RIGHT
+        occupied = {(gc.col + 1, gc.row), (gc.col + 2, gc.row)}
+    else:
+        spans = [loop_reach(e) + 1 for e in node_loops]
+        inner = src.draw_width - 2
+        x = src.draw_x + 1 + max(0, inner - sum(spans)) // 2 + sum(spans[:k])
+        y = src.draw_y + src.draw_height - 1
+        right = x + loop_reach(edge)
+        draw_path = [(x, y), (x, y + 2), (right, y + 2), (right, y)]
+        side = AttachDir.BOTTOM
+        occupied = {(gc.col, gc.row + 1), (gc.col, gc.row + 2)}
 
     return RoutedEdge(
         edge=edge,
-        grid_path=path,
+        grid_path=sorted(occupied),
         draw_path=draw_path,
-        start_dir=start_dir,
-        end_dir=end_dir,
+        start_dir=side,
+        end_dir=side,
         label=edge.label,
         occupied_cells=occupied,
     )

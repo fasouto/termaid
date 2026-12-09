@@ -906,7 +906,10 @@ def _draw_edge_label(
     preferred: list[int] = []
     remaining: list[int] = []
 
-    if last_turn >= 0:
+    if re.edge.is_self_reference:
+        # A loop's label goes in its run out, clear of its arrowhead.
+        remaining = list(range(n_segs))
+    elif last_turn >= 0:
         # Segments after the last turn (unique to this edge)
         for i in range(last_turn, n_segs):
             preferred.append(i)

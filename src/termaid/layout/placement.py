@@ -5,7 +5,7 @@ heights based on label content.
 """
 from __future__ import annotations
 
-from ..graph.model import Direction, Graph, Subgraph
+from ..graph.model import Direction, Edge, EdgeStyle, Graph, Subgraph
 from ..graph.shapes import NodeShape
 from ..utils import display_width, wrap_display_text
 from .grid import (
@@ -15,6 +15,24 @@ from .grid import (
     GridLayout,
     NodePlacement,
 )
+
+
+def self_loops(graph: Graph) -> dict[str, list[Edge]]:
+    """The drawn loops of each node (``A --> A``), in the order written."""
+    loops: dict[str, list[Edge]] = {}
+    for edge in graph.edges:
+        if edge.is_self_reference and not edge.source_is_subgraph and edge.style is not EdgeStyle.INVISIBLE:
+            loops.setdefault(edge.source, []).append(edge)
+    return loops
+
+
+def loop_reach(edge: Edge) -> int:
+    """How far a self-loop runs out from its box before it turns back: one
+    line cell, or room for its label written into the run with a line cell
+    on each side."""
+    if not edge.label:
+        return 2
+    return max(display_width(line) for line in edge.label.split("\n")) + 3
 
 
 
@@ -229,6 +247,8 @@ def compute_sizes(
                     wrap_display_text(edge.label, max_label_width, hard_break=False)
                 )
     busy = _boxes_with_busy_sides(graph, layout)
+    loops = self_loops(graph)
+    vertical = graph.direction.normalized().is_vertical
     for nid, placement in layout.placements.items():
         node = graph.nodes[nid]
 
@@ -269,6 +289,14 @@ def compute_sizes(
         if node.shape in (NodeShape.SUBROUTINE, NodeShape.DOUBLE_CIRCLE):
             # The inner border takes a column on each side of the label.
             content_width = max(content_width, text_width + 2)
+
+        node_loops = loops.get(nid, ())
+        if node_loops and vertical:
+            # Each loop leaves and comes back on the right side, a row apart.
+            content_height = max(content_height, 2 * len(node_loops))
+        elif node_loops:
+            # The loops sit side by side under the box.
+            content_width = max(content_width, sum(loop_reach(e) + 1 for e in node_loops))
 
         # Ensure minimum sizes
         content_width = max(content_width, 3)
@@ -312,6 +340,20 @@ def compute_sizes(
     for r in range(max_row + 2):
         if r not in layout.row_heights:
             layout.row_heights[r] = max(gap - 1, 1)  # gap rows
+
+    # Room beside each box for its loops: the run out and back to the
+    # right in TD, two rows below in LR.
+    for nid, node_loops in loops.items():
+        p = layout.placements.get(nid)
+        if p is None:
+            continue
+        if vertical:
+            gap_col = p.grid.col + 2
+            reach = max(loop_reach(e) for e in node_loops) + 1
+            layout.col_widths[gap_col] = max(layout.col_widths.get(gap_col, 1), reach)
+        else:
+            gap_row = p.grid.row + 2
+            layout.row_heights[gap_row] = max(layout.row_heights.get(gap_row, 1), 3)
 
     _expand_gaps_for_turns(graph, layout)
 
