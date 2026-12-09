@@ -639,3 +639,47 @@ class TestCrossingEdgeBetweenStackedSubgraphs:
         a, b = find_box(lines, "A"), find_box(lines, "B")
         assert "┼" in lines[a[1]][a[2]:a[3] + 1]
         assert "┼" in lines[b[0]][b[2]:b[3] + 1]
+
+
+class TestBackEdgeSide:
+    """A back edge runs up the side where it crosses fewer edges, rather
+    than always round the right of the drawing."""
+
+    ORDER = (
+        "flowchart TD\n"
+        "  Order[New order] --> Stock{In stock?}\n"
+        "  Stock -->|yes| Pay[Take payment]\n"
+        "  Stock -->|no| Back[Backorder]\n"
+        "  Back -.-> Notify([Email customer])\n"
+        "  Pay --> Paid{Paid?}\n"
+        "  Paid -->|yes| Ship[Ship it]\n"
+        "  Paid -->|no| Retry[Retry card]\n"
+        "  Retry --> Pay\n"
+        "  Ship --> Done((Done))\n"
+        "  Notify --> Done"
+    )
+    LABELS = ["New order", "In stock?", "Take payment", "Backorder", "Paid?", "Ship it", "Retry card"]
+
+    def test_a_retry_edge_takes_the_gap_between_its_columns(self):
+        from termaid import render
+        from tests.conftest import edge_cells, edge_targets, find_box
+
+        out = render(self.ORDER)
+        lines = out.split("\n")
+        assert edge_targets(lines, "Retry card", self.LABELS) == {"Take payment"}
+        # Round the right it crossed the line out of Backorder, and pushed
+        # the line into Done across the one into Retry card.
+        assert out.count("┼") == 1, out
+        cells = edge_cells(lines, "Retry card", self.LABELS)
+        _, _, _, pay_right = find_box(lines, "Take payment")
+        _, _, retry_left, _ = find_box(lines, "Retry card")
+        assert all(pay_right < c < retry_left for _, c in cells), "\n".join(lines)
+
+    def test_a_back_edge_with_nothing_in_its_way_keeps_to_the_right(self):
+        from termaid import render
+        from tests.conftest import edge_cells, find_box
+
+        lines = render("flowchart TD\n  A --> B --> C\n  C --> A").split("\n")
+        _, _, _, right = find_box(lines, "C")
+        lane = {c for r, c in edge_cells(lines, "C", ["A", "B", "C"]) if lines[r][c] == "│"}
+        assert lane and min(lane) > right
