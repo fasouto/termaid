@@ -25,19 +25,20 @@ _SHAPE_PATTERNS: list[tuple[str, str, str]] = [
     ("[", "]", "rectangle"),
 ]
 
-# Link: A-->B, A --> B, A-- "label" -->B
-_LINK_LABEL_RE = re.compile(
-    r"^(\S+)\s*--\s*\"([^\"]*)\"\s*-->\s*(\S+)$"
-)
-_LINK_SIMPLE_RE = re.compile(
-    r"^(\S+)\s*-->\s*(\S+)$"
-)
+# Link: A-->B, A --> B, A-- "label" -->B. An endpoint may carry a quoted
+# label with spaces, as in a["my label"] --> b.
+_ENDPOINT = r'((?:[^\s"]|"[^"]*")+)'
+_LINK_LABEL_RE = re.compile(rf'^{_ENDPOINT}\s*--\s*"([^"]*)"\s*-->\s*{_ENDPOINT}$')
+_LINK_SIMPLE_RE = re.compile(rf"^{_ENDPOINT}\s*-->\s*{_ENDPOINT}$")
+
+# An id runs up to the bracket that opens its shape.
+_ID_RE = re.compile(r"[^\[({>]*")
 
 # Every grid column costs time and memory, and 64 columns is already wider
 # than any terminal, so larger column counts and spans are capped.
 _MAX_COLUMNS = 64
 
-# Counter for anonymous group IDs
+# Counter for the ids of anonymous groups and spaces
 _anon_counter = 0
 
 
@@ -80,10 +81,10 @@ def _preprocess(text: str) -> list[str]:
     return result
 
 
-def _next_anon_id() -> str:
+def _next_anon_id(kind: str = "group") -> str:
     global _anon_counter
     _anon_counter += 1
-    return f"_anon_group_{_anon_counter}"
+    return f"_anon_{kind}_{_anon_counter}"
 
 
 def _parse_group(lines: list[str], i: int) -> tuple[list[Block], list[BlockLink], int, int]:
@@ -225,13 +226,16 @@ def _try_parse_link(line: str) -> tuple[BlockLink, str, str] | None:
     return None
 
 
+def _shape_start(token: str) -> int:
+    """Where the shape of *token* opens: after its id, or 0 when it has no shape."""
+    m = _ID_RE.match(token)
+    return m.end() if m.end() < len(token) else 0
+
+
 def _extract_block_id(token: str) -> str:
     """Extract just the block ID from a token that may include shape syntax."""
-    for open_delim, _, _ in _SHAPE_PATTERNS:
-        idx = token.find(open_delim)
-        if idx > 0:
-            return token[:idx].strip()
-    return token.strip()
+    idx = _shape_start(token)
+    return token[:idx].strip() if idx else token.strip()
 
 
 def _tokenize_line(line: str) -> list[str]:
@@ -239,9 +243,15 @@ def _tokenize_line(line: str) -> list[str]:
     tokens: list[str] = []
     current: list[str] = []
     depth = 0
+    quoted = False
 
     for ch in line:
-        if ch in "([{":
+        if ch == '"':
+            quoted = not quoted
+            current.append(ch)
+        elif quoted:
+            current.append(ch)
+        elif ch in "([{":
             depth += 1
             current.append(ch)
         elif ch in ")]}":
@@ -276,7 +286,7 @@ def _parse_block_token(token: str) -> Block | None:
     m = re.match(r"^space(?::(\d+))?$", token, re.IGNORECASE)
     if m:
         span = int(m.group(1)) if m.group(1) else 1
-        return Block(id=f"_space_{id(token)}", is_space=True, col_span=span)
+        return Block(id=_next_anon_id("space"), is_space=True, col_span=span)
 
     # blockArrow syntax: id<["label"]>(dir) or id<["label"]>(dir, dir)
     # Treated as space when the label is whitespace-only (visual connector in Mermaid)
@@ -294,17 +304,14 @@ def _parse_block_token(token: str) -> Block | None:
         col_span = int(span_match.group(1))
         token = token[:span_match.start()]
 
-    # Try shape patterns
-    for open_delim, close_delim, shape in _SHAPE_PATTERNS:
-        idx = token.find(open_delim)
-        if idx > 0:
-            rest = token[idx + len(open_delim):]
-            if rest.endswith(close_delim):
-                block_id = token[:idx].strip()
-                label = rest[:-len(close_delim)].strip()
-                label = _strip_quotes(label)
-                if block_id:
-                    return Block(id=block_id, label=label, shape=shape, col_span=col_span)
+    # Try shape patterns. The shape opens right after the id, so a bracket
+    # inside a quoted label is text.
+    idx = _shape_start(token)
+    for open_delim, close_delim, shape in _SHAPE_PATTERNS if idx else ():
+        rest = token[idx:]
+        if rest.startswith(open_delim) and rest.endswith(close_delim) and len(rest) >= len(open_delim + close_delim):
+            label = _strip_quotes(rest[len(open_delim):-len(close_delim)].strip())
+            return Block(id=token[:idx].strip(), label=label, shape=shape, col_span=col_span)
 
     # Bare ID
     block_id = token.strip()
