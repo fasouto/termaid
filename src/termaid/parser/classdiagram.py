@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from ..model.classdiagram import ClassDef, ClassDiagram, Member, Note, Relationship
+from ..model.classdiagram import ClassDef, ClassDiagram, Member, Namespace, Note, Relationship
 from ..utils import line_breaks
 
 # A class name: words joined by single dots or dashes (A-B, X.Y), or any text
@@ -158,6 +158,21 @@ def _class_ref(diagram: ClassDiagram, token: str, generic: str | None) -> str:
     return name
 
 
+def _open_namespace(diagram: ClassDiagram, inside: Namespace | None, name: str, title: str | None) -> Namespace:
+    """The namespace a ``namespace`` block opens: a dotted name is one
+    namespace in another (Company.Engineering is Engineering in Company),
+    each found or made inside the block it is written in."""
+    ns = inside
+    for part in name.split("."):
+        siblings = ns.namespaces if ns else diagram.namespaces
+        ns = next((n for n in siblings if n.name == part), None) or Namespace(part, part)
+        if ns not in siblings:
+            siblings.append(ns)
+    if title:
+        ns.title = title
+    return ns
+
+
 def parse_class_diagram(text: str) -> ClassDiagram:
     """Parse a Mermaid class diagram source into a ClassDiagram model."""
     # Strip YAML frontmatter
@@ -167,7 +182,8 @@ def parse_class_diagram(text: str) -> ClassDiagram:
     diagram = ClassDiagram()
     lines = text.split("\n")
     i = 0
-    namespaces: list[str] = []
+    namespaces: list[Namespace] = []
+    in_namespace: set[str] = set()   # a class stays in the first namespace that names it
 
     while i < len(lines):
         stripped = lines[i].strip()
@@ -179,9 +195,8 @@ def parse_class_diagram(text: str) -> ClassDiagram:
 
         m = _NAMESPACE_RE.match(stripped)
         if m:
-            title = m.group(2) or m.group(1)
-            namespaces.append(title)
-            diagram.namespaces.setdefault(title, [])
+            namespaces.append(_open_namespace(diagram, namespaces[-1] if namespaces else None,
+                                              m.group(1), m.group(2)))
             continue
 
         # Skip unsupported constructs (with warning)
@@ -234,8 +249,9 @@ def parse_class_diagram(text: str) -> ClassDiagram:
             class_name = _name(m.group(1))
             _ensure_class(diagram, class_name)
             cls = diagram.classes[class_name]
-            if namespaces and class_name not in diagram.namespaces[namespaces[-1]]:
-                diagram.namespaces[namespaces[-1]].append(class_name)
+            if namespaces and class_name not in in_namespace:
+                in_namespace.add(class_name)
+                namespaces[-1].classes.append(class_name)
             if m.group(3) is not None:
                 cls.label = m.group(3)
             elif m.group(2):

@@ -34,8 +34,17 @@ class Relationship:
 
 
 @dataclass
+class Subgraph:
+    id: str                            # what a relationship names it by
+    title: str
+    entities: list[str] = field(default_factory=list)
+    subgraphs: list[Subgraph] = field(default_factory=list)
+
+
+@dataclass
 class ERDiagram:
     entities: dict[str, Entity] = field(default_factory=dict)
     relationships: list[Relationship] = field(default_factory=list)
+    subgraphs: list[Subgraph] = field(default_factory=list)  # the outermost ones
     direction: str = "TB"              # "TB" or "LR"
     warnings: list[str] = field(default_factory=list)
