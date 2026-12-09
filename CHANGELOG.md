@@ -11,6 +11,16 @@
 - Packet: an explicit `padding_y=2` now means 2; before, 2 was read as "use the packet default"
 
 ### Fixes
+- Flowchart and state: a node's link to itself is drawn as a loop of its own beside its box, with its label in the loop. The label was written over the box's border, and two loops on one node were drawn as one
+- Flowchart: labelled edges, or edges of different styles, into one node each arrive with their own arrowhead; the node is widened when its side has no room. Four labelled edges showed three arrowheads
+- Flowchart: an edge between a subgraph and one of its own nodes is a short arrow between the subgraph's border and the node. It was drawn through the node
+- Flowchart: the same unlabelled edge written several times between two nodes is drawn once, however many times it is written. Three were drawn as three lines and five as one
+- Flowchart and state: a box beside a taller shape, such as a cylinder, stays three rows tall and its edges leave from its label's row
+- Flowchart: `\n` in an edge label breaks the line, as it does in a node label
+- Flowchart: a subroutine or double-circle box is never narrower than its label and its inner border, so `--padding-x 0` no longer cuts the label
+- Flowchart: bold and italic in a Markdown label are kept when the node is used before the line that declares it
+- `--ascii`: where two lines branch or cross, the cell is `+`. It was `-`, which cut the vertical line
+- Flowchart: LR drawings with nested subgraphs no longer leave blank rows between the subgraph borders
 - CLI: a parser's warnings are printed on stderr, as text or with `--diagnostics-format json`, and the drawing is still printed. They were recorded and never shown: a dropped packet field, a line that is not understood, a quadrant point outside 0..1
 - gitGraph: a `merge` of an unknown branch or of the current branch adds no commit and gives a warning, and the frontmatter `config: gitGraph: mainBranchName` is read
 - Quadrant: a point outside 0..1 is drawn at the edge with a warning. A negative one was dropped

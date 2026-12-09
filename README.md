@@ -127,9 +127,9 @@ graph TD
        │
        │
        ▼
-  ╭─────────╮
-  (  Done   )
-  ╰─────────╯
+  ╭────────╮
+  (  Done  )
+  ╰────────╯
 ```
 
 **Node shapes:** rectangle `[text]`, rounded `(text)`, diamond `{text}`, stadium `([text])`, subroutine `[[text]]`, circle `((text))`, double circle `(((text)))`, hexagon `{{text}}`, cylinder `[(text)]`, asymmetric `>text]`, parallelogram `[/text/]`, trapezoid `[/text\]`, and `@{shape}` syntax
@@ -258,9 +258,9 @@ stateDiagram-v2
 ```
 
 ```
-   ╭────◯───╮
-   │   ●    │
-   ╰────◯───╯
+    ╭───◯───╮
+    │   ●   │
+    ╰───◯───╯
         │
         │
         ▼
@@ -282,9 +282,9 @@ stateDiagram-v2
         │
         │
         ▼
-   ╭────◯───╮
-   │   ◉    │
-   ╰────◯───╯
+    ╭───◯───╮
+    │   ◉   │
+    ╰───◯───╯
 ```
 
 **Features:** `[*]` start/end states, transition labels, `state "name" as alias`, composite states (`state Parent { }`), stereotypes (`<<choice>>`, `<<fork>>`, `<<join>>`)
