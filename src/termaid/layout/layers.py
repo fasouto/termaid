@@ -342,34 +342,7 @@ def separate_subgraph_layers(graph: Graph, layers: dict[str, int]) -> dict[str, 
     if not has_overlap:
         return layers
 
-    # Build subgraph DAG from cross-boundary edges. Edges both ways between
-    # subgraphs make a cycle; dropping its back edges still stacks them,
-    # where giving up would leave their boxes on top of each other.
-    # Lists, not sets: the topological order below must not depend on hash
-    # order or sibling subgraphs would swap places between runs.
-    sg_succs: dict[str, list[str]] = {sid: [] for sid in sg_ids}
-    sg_in_deg: dict[str, int] = {sid: 0 for sid in sg_ids}
-    sg_edges = [
-        Edge(source=node_sg[e.source], target=node_sg[e.target])
-        for e in graph.edges
-        if node_sg.get(e.source) and node_sg.get(e.target)
-        and node_sg[e.source] != node_sg[e.target]
-    ]
-    for e in _without_back_edges(sg_ids, sg_edges):
-        if e.target not in sg_succs[e.source]:
-            sg_succs[e.source].append(e.target)
-            sg_in_deg[e.target] += 1
-
-    # Topological sort (Kahn's)
-    queue_list = [sid for sid in sg_ids if sg_in_deg[sid] == 0]
-    topo: list[str] = []
-    while queue_list:
-        node = queue_list.pop(0)
-        topo.append(node)
-        for succ in sg_succs[node]:
-            sg_in_deg[succ] -= 1
-            if sg_in_deg[succ] == 0:
-                queue_list.append(succ)
+    topo = _stacking_order(graph, None, graph.subgraphs, node_sg, sg_ranges)
 
     # Compute internal layers per subgraph using only internal edges
     sg_internal: dict[str, dict[str, int]] = {}
@@ -437,6 +410,64 @@ def separate_subgraph_layers(graph: Graph, layers: dict[str, int]) -> dict[str, 
                 new_layers[nid] = best + 1
 
     return new_layers
+
+
+def _stacking_order(
+    graph: Graph, parent: Subgraph | None, subs: list[Subgraph],
+    node_sg: dict[str, str], sg_ranges: dict[str, tuple[int, int]],
+) -> list[str]:
+    """The order to stack the subgraphs' own nodes in, top first.
+
+    Within *parent*, its own nodes and each subgraph in it, with everything
+    nested there, are ordered by the edges between them, and each nested
+    subgraph's order is put in its place. A box's nodes then lie next to
+    each other, so no other box lands between a nested box and the box
+    around it.
+
+    Edges both ways make a cycle; dropping its back edges still stacks the
+    subgraphs, where giving up would leave their boxes on top of each
+    other. Lists, not sets: the order must not depend on hash order or
+    sibling subgraphs would swap places between runs.
+    """
+    item_of: dict[str, str] = {}
+    items: list[str] = []
+    if parent is not None and parent.id in sg_ranges:
+        items.append(parent.id)
+        item_of[parent.id] = parent.id
+    for sg in subs:
+        items.append(sg.id)
+        todo = [sg]
+        while todo:
+            inner = todo.pop()
+            item_of[inner.id] = sg.id
+            todo.extend(inner.children)
+    links = [
+        Edge(source=item_of[node_sg[e.source]], target=item_of[node_sg[e.target]])
+        for e in graph.edges
+        if node_sg.get(e.source) in item_of and node_sg.get(e.target) in item_of
+        and item_of[node_sg[e.source]] != item_of[node_sg[e.target]]
+    ]
+    succs: dict[str, list[str]] = {item: [] for item in items}
+    in_deg: dict[str, int] = {item: 0 for item in items}
+    for e in _without_back_edges(items, links):
+        if e.target not in succs[e.source]:
+            succs[e.source].append(e.target)
+            in_deg[e.target] += 1
+
+    by_id = {sg.id: sg for sg in subs}
+    queue = [item for item in items if in_deg[item] == 0]
+    order: list[str] = []
+    while queue:
+        item = queue.pop(0)
+        if item in by_id:
+            order += _stacking_order(graph, by_id[item], by_id[item].children, node_sg, sg_ranges)
+        else:
+            order.append(item)
+        for succ in succs[item]:
+            in_deg[succ] -= 1
+            if in_deg[succ] == 0:
+                queue.append(succ)
+    return order
 
 
 def _passes_through(
