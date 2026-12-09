@@ -139,6 +139,7 @@ def compute_subgraph_bounds(
     """
     title_caps = title_caps or {}
     loops = self_loops(graph)
+    crossings = title_crossings(graph, layout)
 
     def _compute(sg: Subgraph) -> SubgraphBounds | None:
         # Recursively compute children first
@@ -211,6 +212,11 @@ def compute_subgraph_bounds(
 
         content_width = int(max_x - min_x) + SG_BORDER_PAD * 2
         label_width = display_width(sg.label) + 4
+        if sg.label and sg.id in crossings:
+            label_width = _width_for_crossed_title(
+                int(min_x) - SG_BORDER_PAD, max(content_width, label_width),
+                display_width(sg.label), crossings[sg.id],
+            )
         final_width = max(content_width, min(label_width, title_caps.get(sg.id, label_width)))
 
         title_below = graph.direction is Direction.BT
@@ -231,6 +237,66 @@ def compute_subgraph_bounds(
             layout.subgraph_bounds.append(bounds)
 
 
+def title_crossings(graph: Graph, layout: GridLayout) -> dict[str, list[int]]:
+    """The columns where lines will cross each subgraph's title row.
+
+    An edge between a member and a node outside the box that meets the
+    member on the side facing the title, its top or in BT its bottom,
+    crosses the border and the title row in the middle of the member's
+    grid column.
+    """
+    crossed: dict[str, list[int]] = {}
+    if not graph.subgraphs:
+        return crossed
+    facing = AttachDir.BOTTOM if graph.direction is Direction.BT else AttachDir.TOP
+    members: dict[str, set[str]] = {}
+    for (nid, side), here in layout.side_ends.items():
+        if side is not facing:
+            continue
+        sg = graph.find_subgraph_for_node(nid)
+        if sg is None:
+            continue
+        col, _ = layout.grid_to_draw_center(layout.placements[nid].grid.col, 0)
+        while sg:
+            if sg.id not in members:
+                members[sg.id] = set()
+                _gather_all_nodes(sg, members[sg.id])
+            for i, arriving in here:
+                edge = graph.edges[i]
+                if (edge.source if arriving else edge.target) not in members[sg.id]:
+                    crossed.setdefault(sg.id, []).append(col)
+            sg = sg.parent
+    return crossed
+
+
+def _width_for_crossed_title(x: int, width: int, need: int, cuts: list[int]) -> int:
+    """The width a box at *x*, at least *width* wide, takes for its title,
+    *need* columns, to sit whole on a row that lines cross at *cuts*.
+
+    The title fits where it fits on the drawn row: between the lines, a
+    blank column inside each border and, where it can, beside each line.
+    Where it fits nowhere, the box grows on the right until it fits past
+    the last line.
+    """
+    right = x + width - 1
+    cuts = sorted({c for c in cuts if x < c < right})
+    if not cuts:
+        return width
+    for a, b in zip([x, *cuts], [*cuts, right]):
+        first = a + 2 if a == x else a + 1
+        last = b - 2 if b == right else b - 1
+        if last - first + 1 >= need:
+            return width
+    return max(width, cuts[-1] + need + 4 - x)
+
+
+def grew_for_crossing(sb: SubgraphBounds, crossed: dict[str, list[int]]) -> bool:
+    """Whether the box is wider than its nodes and title alone make it, for
+    its title to sit beside the lines that cross its row."""
+    label = display_width(sb.subgraph.label) + 4
+    return sb.subgraph.id in crossed and sb.width > max(sb.content_width, label)
+
+
 _TITLE_CLEARANCE = 3  # cells between a box's side and a neighbour, room for `─►`
 
 
@@ -243,6 +309,7 @@ def fit_titles(graph: Graph, layout: GridLayout) -> None:
     clipped when drawn. A nested box that narrows lets its parent narrow
     too, so this repeats, at most once per subgraph.
     """
+    crossed = title_crossings(graph, layout)
     caps: dict[str, int] = {}
     for _ in range(len(layout.subgraph_bounds)):
         changed = False
@@ -265,13 +332,76 @@ def fit_titles(graph: Graph, layout: GridLayout) -> None:
                 and other.y < sb.y + sb.height and sb.y < other.y + other.height
                 and content_side < other.x < reach
             ]
+            width = sb.width
+            if grew_for_crossing(sb, crossed):
+                lefts += _across_lane(graph, sb, layout)
+                width -= _pushed_onto(sb, layout)
             if lefts:
-                caps[sb.subgraph.id] = max(sb.content_width, min(lefts) - _TITLE_CLEARANCE - sb.x)
+                width = min(width, min(lefts) - _TITLE_CLEARANCE - sb.x)
+            if width < sb.width:
+                caps[sb.subgraph.id] = max(sb.content_width, width)
                 changed = True
         if not changed:
             return
         layout.subgraph_bounds.clear()
         compute_subgraph_bounds(graph, layout, caps)
+
+
+def _pushed_onto(sb: SubgraphBounds, layout: GridLayout) -> int:
+    """How many columns a nested box that grew for its title pushes a box
+    around it onto a node or box beside that one."""
+    grown = sb.width - max(sb.content_width, display_width(sb.subgraph.label) + 4)
+    by_id = {b.subgraph.id: b for b in layout.subgraph_bounds}
+    overshoot = 0
+    right = sb.x + sb.width - 1
+    sg = sb.subgraph.parent
+    # Each box around it whose side its side places, a border's padding out.
+    while sg and sg.id in by_id and by_id[sg.id].x + by_id[sg.id].width - 1 == right + SG_BORDER_PAD:
+        outer = by_id[sg.id]
+        members: set[str] = set()
+        _gather_all_nodes(sg, members)
+        right = outer.x + outer.width - 1
+        lefts = [
+            p.draw_x for nid, p in layout.placements.items()
+            if nid not in members
+            and p.draw_y < outer.y + outer.height and outer.y < p.draw_y + p.draw_height
+            and right - grown < p.draw_x <= right + _TITLE_CLEARANCE + 1
+        ] + [
+            other.x for other in layout.subgraph_bounds
+            if not _nested(sg, other.subgraph)
+            and other.y < outer.y + outer.height and outer.y < other.y + other.height
+            and right - grown < other.x <= right + _TITLE_CLEARANCE + 1
+        ]
+        if lefts:
+            overshoot = max(overshoot, right - (min(lefts) - _TITLE_CLEARANCE - 1))
+        sg = sg.parent
+    return min(overshoot, grown)
+
+
+def _across_lane(graph: Graph, sb: SubgraphBounds, layout: GridLayout) -> list[int]:
+    """In TD and BT, where a box level with this one has its nodes just past
+    the lane beside this box's nodes, the column to keep clear of as if that
+    box started there: one past the lane's middle. A line in the lane runs
+    down its middle, and the box across it can grow to two columns from it."""
+    if not graph.direction.is_vertical:
+        return []
+    lane = max(_grid_cols(sb.subgraph, layout), default=0) + 2
+    for other in layout.subgraph_bounds:
+        if (
+            not _nested(sb.subgraph, other.subgraph)
+            and other.y < sb.y + sb.height and sb.y < other.y + other.height
+            and min(_grid_cols(other.subgraph, layout), default=0) - 2 == lane
+        ):
+            middle, _ = layout.grid_to_draw_center(lane, 0)
+            return [middle + 1]
+    return []
+
+
+def _grid_cols(sg: Subgraph, layout: GridLayout) -> list[int]:
+    """The grid columns of the subgraph's nodes, nested ones included."""
+    members: set[str] = set()
+    _gather_all_nodes(sg, members)
+    return [layout.placements[nid].grid.col for nid in members if nid in layout.placements]
 
 
 def _nested(a: Subgraph, b: Subgraph) -> bool:

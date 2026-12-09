@@ -10,11 +10,12 @@ from bisect import bisect_left, bisect_right
 from itertools import chain
 from typing import Callable
 
-from ..graph.model import Direction, Edge, EdgeStyle, Graph
+from ..graph.model import Direction, Edge, EdgeStyle, Graph, Subgraph
 from ..layout.grid import (
     SG_BORDER_PAD, AttachDir, GridLayout, NodePlacement, SubgraphBounds, compute_layout,
 )
 from ..layout.layers import BusKey, bus_edges, joins_own_member
+from ..layout.subgraphs import grew_for_crossing, title_crossings
 from ..layout.sides import (
     attach_sides, edge_flows, loop_lane, loop_reach, parallel_edges, parallel_offsets, self_loops,
 )
@@ -199,6 +200,7 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
     # Grid regions of each subgraph box: edges that neither start nor end
     # in a subgraph should avoid routing through its box.
     sg_regions = _compute_sg_regions(layout, sg_bounds)
+    walls = _title_walls(graph, layout, sg_regions)
     facing_homes: list[tuple[RoutedEdge, set[str]]] = []
 
     endpoints = [_resolve_endpoints(edge, layout, sg_bounds) for edge in graph.edges]
@@ -273,6 +275,9 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
         )
         key = bus_of.get(i)
         bus = bus_cells.setdefault(key, _BusCells()) if key else _BusCells()
+        for inside, cells in walls.values():
+            if edge.source not in inside and edge.target not in inside:
+                blocked = blocked | cells
         re = _route_edge(
             edge, src, tgt, layout, flows[i], (shared - bus.branches) | forbidden,
             _prefer_cells(bus.preferred, penalty), crossings, blocked, find_crowded, lanes.get(i),
@@ -289,7 +294,7 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
     routed.sort(key=lambda re: re.index)
     _attach_to_boxes(routed, layout)
     _step_off_four_way_splits(routed, layout, vertical, bus_of)
-    _fit_boxes_to_corridors(facing_homes, layout, sg_bounds, sg_regions, direction)
+    _fit_boxes_to_corridors(facing_homes, layout, sg_bounds, sg_regions, direction, walls)
     for i in member_edges:
         re = _route_member_edge(graph.edges[i], layout, sg_bounds, direction)
         if re is not None:
@@ -1197,6 +1202,48 @@ def _compute_sg_regions(
     return regions
 
 
+def _title_walls(
+    graph: Graph, layout: GridLayout, sg_regions: dict[str, tuple[int, int, int, int]],
+) -> dict[str, tuple[set[str], set[tuple[int, int]]]]:
+    """The cells right of each box's region that the box covers where it
+    grew for a title a line crosses, or holds a box that did, by subgraph,
+    with the ids of the subgraph, its nested subgraphs and their nodes.
+
+    A box hugs its nodes, so a line running past it takes the lane beside
+    them. A box grown for its title covers that lane, so a line with no end
+    in it keeps out when it can and runs past the wider box.
+    """
+    crossed = title_crossings(graph, layout)
+    grown: set[str] = set()
+    for sb in layout.subgraph_bounds:
+        if grew_for_crossing(sb, crossed):
+            sg = sb.subgraph
+            while sg:
+                grown.add(sg.id)
+                sg = sg.parent
+    walls: dict[str, tuple[set[str], set[tuple[int, int]]]] = {}
+    for sb in layout.subgraph_bounds:
+        if sb.subgraph.id not in grown or sb.subgraph.id not in sg_regions:
+            continue
+        _, c1, r0, r1 = sg_regions[sb.subgraph.id]
+        cells = set()
+        col = c1 + 1
+        while layout.grid_to_draw_center(col, 0)[0] < sb.x + sb.width:
+            cells.update((col, r) for r in range(r0, r1 + 1))
+            col += 1
+        if cells:
+            walls[sb.subgraph.id] = (_sg_member_ids(sb.subgraph), cells)
+    return walls
+
+
+def _sg_member_ids(sg: Subgraph) -> set[str]:
+    """The ids of a subgraph, its nested subgraphs and all their nodes."""
+    ids = {sg.id, *sg.node_ids}
+    for child in sg.children:
+        ids |= _sg_member_ids(child)
+    return ids
+
+
 def _home_chain(endpoint: str, is_sg: bool, graph: Graph) -> list[str]:
     """The subgraph an endpoint lives in, then its ancestors."""
     sg = graph.find_subgraph_by_id(endpoint) if is_sg else graph.find_subgraph_for_node(endpoint)
@@ -1311,24 +1358,36 @@ def _fit_boxes_to_corridors(
     sg_bounds: dict[str, SubgraphBounds],
     sg_regions: dict[str, tuple[int, int, int, int]],
     direction: Direction,
+    walls: dict[str, tuple[set[str], set[tuple[int, int]]]],
 ) -> None:
     """Widen a subgraph box over the gap column beside its nodes when one
     of its edges runs there.
 
     Boxes hug their nodes, but the gap column next to the outermost nodes
     is the only corridor an edge has for going around them, and its center
-    lies past the border padding.
+    lies past the border padding. In TD and BT a box grown for a title
+    covers that column, and the corridor is the one past it.
     """
     vertical = direction.is_vertical
     for re, facing in facing_homes:
         for sg_id in facing:
             c0, c1, r0, r1 = sg_regions[sg_id]
             f0, f1, x0, x1 = (r0, r1, c0, c1) if vertical else (c0, c1, r0, r1)
+            far = x1 + 1
+            if vertical and sg_id in walls:
+                inside, cells = walls[sg_id]
+                last = max(c for c, _ in cells) + 1
+                # Up to a column a node outside the box takes.
+                while far < last and all(
+                    layout.grid_occupied[cell] in inside
+                    for cell in ((far + 1, r) for r in range(f0, f1 + 1)) if cell in layout.grid_occupied
+                ):
+                    far += 1
             step = (0, 1) if vertical else (1, 0)
             beside = {
                 (c, r) for c, r in re.occupied_cells
                 if f0 <= (r if vertical else c) <= f1
-                and (c if vertical else r) in (x0 - 1, x1 + 1)
+                and ((c if vertical else r) == x0 - 1 or x1 + 1 <= (c if vertical else r) <= far)
             }
             # Only a run along the side counts; a single cell is the edge
             # crossing the corridor on its way into or out of the box.

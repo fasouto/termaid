@@ -3,6 +3,8 @@ something else: a loop on another edge's lane, a label on another edge's
 line, an arrival on another edge's slot."""
 from __future__ import annotations
 
+import pytest
+
 import termaid.routing.router as router
 from termaid import render
 
@@ -186,7 +188,7 @@ class TestATitleNeverHidesALine:
         out = render(
             "flowchart TD\nA[Client] --> B[API]\nsubgraph S1 [Backend services]\nB --> C[(DB)]\nend"
         )
-        # The title keeps its row, clipped where the line takes its room.
+        # The title keeps its row, beside the line.
         assert "Backend" in out, out
         cuts = title_row_cuts(out, "Backend")
         assert cuts and all(ch in "│┃┆" for ch in cuts), out
@@ -199,6 +201,22 @@ class TestATitleNeverHidesALine:
         cuts = title_row_cuts(out, "Grou")
         assert cuts and all(ch in "│┃┆" for ch in cuts), out
 
+    @pytest.mark.parametrize("src", [
+        "flowchart TD\n User --> LB[Load balancer]\n subgraph App [{title}]\n  API --> Worker\n end\n LB --> API",
+        "flowchart BT\n subgraph App [{title}]\n  API --> Worker\n end\n Worker --> LB[Load balancer] --> User",
+    ])
+    def test_a_box_whose_title_a_line_crosses_grows_to_hold_the_title_whole(self, src):
+        out = render(src.replace("{title}", "Application"))
+        rows = [r for r in out.splitlines() if "Application" in r]
+        assert len(rows) == 1 and "Applica…" not in out, out
+        cuts = title_row_cuts(out, "Application")
+        assert cuts and all(ch in "│┃┆" for ch in cuts), out
+        # Only the box grows, by no more than its title needs.
+        short = render(src.replace("{title}", "A"))
+        assert len(out.splitlines()) == len(short.splitlines()), out
+        widest = max(map(len, out.splitlines()))
+        assert widest <= max(map(len, short.splitlines())) + len("Application") + 3, out
+
     def test_a_styled_title_is_styled_where_it_is_drawn(self):
         import re
 
@@ -208,7 +226,7 @@ class TestATitleNeverHidesALine:
             "flowchart TD\nA[Client] --> B[API]\nsubgraph S1 [Backend services]\nB --> C[(DB)]\nend\n"
             "style S1 fill:#222,color:#f00"
         )
-        drawn = re.search(r"Backend\S*", render(source)).group()
+        drawn = re.search(r"Backend( services|…)?", render(source)).group()
         lines = render_styled(source)["lines"]
         texts = [c["text"] for line in lines for c in line if c["style"] == "subgraphstyle:S1:text"]
         assert texts == [drawn], lines
