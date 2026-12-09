@@ -829,7 +829,7 @@ def _spread_shared_endpoints(
             )
         if not tgt:
             continue
-        _apply_spread(list(lanes.values()), point, tgt, departure, layout.placements)
+        _apply_spread(list(lanes.values()), point, tgt, departure, layout.placements, not departures)
 
 
 def _apply_spread(
@@ -838,6 +838,7 @@ def _apply_spread(
     placement: NodePlacement,
     departure: RoutedEdge | None,
     placements: dict[str, NodePlacement] | None = None,
+    keep_straight: bool = False,
 ) -> None:
     """Offset each lane's endpoint along the node border. A lane is the
     edges that arrive on one line.
@@ -880,20 +881,31 @@ def _apply_spread(
 
     order = sorted(lanes + ([[departure]] if departure else []), key=lane_order)
     n = len(order)
+    # A departure keeps its point. Across a left or right side, so does an
+    # arrival straight from its source when nothing leaves there, since it
+    # would otherwise jog on its way in; the others take slots on the side
+    # they come from.
+    straight = [] if along == 0 or not keep_straight else [
+        k for k, lane in enumerate(order)
+        if lane_order(lane) == (0, 0) and all(len(re.draw_path) == 2 for re in lane)
+    ]
+    anchor = next((k for k, lane in enumerate(order) if lane[0] is departure), None)
+    if anchor is None and len(straight) == 1:
+        anchor = straight[0]
 
     def offsets(lo: int, hi: int, pos: int) -> list[int] | None:
         if hi - lo < n - 1:
             return None
-        if departure is None:
-            step = min(2, (hi - lo) // max(n - 1, 1))
-            # Centred on pos, or as near as the border allows.
-            first = min(max(lo, pos - ((n - 1) * step + 1) // 2), hi - (n - 1) * step)
-            return [first + i * step - pos for i in range(n)]
-        k = next(k for k, lane in enumerate(order) if lane[0] is departure)
-        for step in (2, 1):
-            if lo <= pos - k * step and pos + (n - 1 - k) * step <= hi:
-                return [(i - k) * step for i in range(n)]
-        return None
+        if anchor is not None:
+            for step in (2, 1):
+                if lo <= pos - anchor * step and pos + (n - 1 - anchor) * step <= hi:
+                    return [(i - anchor) * step for i in range(n)]
+            if departure:
+                return None
+        step = min(2, (hi - lo) // max(n - 1, 1))
+        # Centred on pos, or as near as the border allows.
+        first = min(max(lo, pos - ((n - 1) * step + 1) // 2), hi - (n - 1) * step)
+        return [first + i * step - pos for i in range(n)]
 
     if attach in (AttachDir.TOP, AttachDir.BOTTOM):
         # Vertical arrival: spread horizontally along the border.

@@ -135,7 +135,9 @@ def box_room(
     take.
 
     Edges arriving on the flow side that cannot share one trunk need a
-    cell of that side each, and so does an edge leaving there. In TD a
+    cell of that side each, and so does an edge leaving there; one that
+    comes straight from its source keeps the middle cell, with the others
+    on the side their sources are on, across a left or right side. In TD a
     side across the flow with more than one end gets a row above and below
     the middle one. In LR, where three or more lines leave one node or
     merge into one trunk, the line straight through their junction steps a
@@ -170,7 +172,19 @@ def box_room(
         leaving = any(
             not arriving and (edges[i].target, edges[i].source) not in pairs for i, arriving in here
         )
-        need(nid, len(lanes) + leaving, side)
+        # An arrival straight from its source keeps the middle slot, so
+        # the others need room on the side their sources are on, across a left or right side.
+        at = layout.placements[nid].grid
+        where: dict[object, set[int]] = {}
+        for i in arrivals:
+            src = layout.placements[edges[i].source].grid
+            offset = src.col - at.col if vertical else src.row - at.row
+            where.setdefault(bus_of.get(i, i), set()).add((offset > 0) - (offset < 0))
+        signs = [next(iter(found)) if len(found) == 1 else 0 for found in where.values()]
+        slots = len(lanes) + leaving
+        if not vertical and signs.count(0) == 1 and all(arriving for _, arriving in here):
+            slots = max(slots, 2 * max(signs.count(-1), signs.count(1)) + 1)
+        need(nid, slots, side)
 
     if not vertical:
         fan_ins = {i for key, idxs in buses.items() if key.fan_in and len(idxs) >= 3 for i in idxs}
