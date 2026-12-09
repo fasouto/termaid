@@ -61,3 +61,23 @@ class TestShapesFitTheirLabel:
             start, end = ring.index("╭"), ring.index("╮")
             col = label.index("dbl")
             assert start < col and col + 3 <= end, (pad, "\n".join(rows))
+
+
+class TestMarkdownLabelOrder:
+    def styles_of(self, source: str, word: str) -> set[str]:
+        from termaid import render_rich
+
+        text = render_rich(source, theme="mono")
+        start = text.plain.index(word)
+        return {
+            str(span.style) for span in text.spans
+            if span.start <= start < span.end
+        }
+
+    def test_bold_survives_a_node_used_by_its_bare_id_first(self):
+        styles = self.styles_of('graph LR\n  B --> A\n  A["`**Urgent** now`"]\n', "Urgent")
+        assert any("bold" in s for s in styles), styles
+
+    def test_italic_survives_a_node_used_by_its_bare_id_first(self):
+        styles = self.styles_of('graph LR\n  B --> A\n  A["`*soft* now`"]\n', "soft")
+        assert any("italic" in s for s in styles), styles
