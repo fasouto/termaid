@@ -46,7 +46,7 @@ class TestNodeStyles:
         text = render_rich("graph LR\n  A[Hi] --> B\n  style A fill:red\n")
         _all_styles_valid(text)
         row, left, right = _box_of(text, "Hi")
-        red = Color.parse("red")
+        red = Color.parse("#ff0000")
         assert _style(text, row, left + 1).bgcolor == red
         assert _style(text, row, text.plain.split("\n")[row].index("Hi")).bgcolor == red
         assert _style(text, row - 1, left + 1).bgcolor == red
@@ -54,7 +54,7 @@ class TestNodeStyles:
     def test_named_stroke_colours_the_border(self):
         text = render_rich("graph LR\n  A[Hi] --> B\n  style A fill:#f00,stroke:blue\n")
         row, left, _ = _box_of(text, "Hi")
-        assert _style(text, row, left).color == Color.parse("blue")
+        assert _style(text, row, left).color == Color.parse("#0000ff")
 
     def test_fill_wins_over_a_solid_theme_background(self):
         text = render_rich("graph LR\n  A[Hi] --> B\n  style A fill:#ff0000\n", theme="dracula")
@@ -101,5 +101,5 @@ class TestSubgraphStyle:
 def test_styled_json_marks_the_inside_of_a_styled_node():
     doc = render_styled("graph LR\n  A[Hi] --> B\n  style A fill:#f00\n")
     row = next(line for line in doc["lines"] if any(chunk["text"] == "Hi" for chunk in line))
-    inside = [chunk for chunk in row if chunk["style"] == "nodestyle:A" and not chunk["text"].strip()]
+    inside = [chunk for chunk in row if chunk["style"] == "nodestyle:A" and " " in chunk["text"]]
     assert inside

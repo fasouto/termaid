@@ -552,9 +552,9 @@ def render_styled(
     Returns:
         ``{"version": 1, "lines": [[{"text": ..., "style": ...}, ...], ...]}``
     """
-    from .output.styled import serialize_canvas
+    from .output.styled import mark_subgraph_styles, serialize_canvas
 
-    return serialize_canvas(_render_canvas(
+    rendered = _render_canvas(
         source,
         use_ascii=use_ascii,
         padding_x=padding_x,
@@ -565,7 +565,10 @@ def render_styled(
         max_label_width=max_label_width,
         arrow_style=arrow_style,
         partial=partial,
-    ).canvas)
+    )
+    if rendered.canvas is not None and rendered.graph is not None:
+        mark_subgraph_styles(rendered.canvas, rendered.graph)
+    return serialize_canvas(rendered.canvas)
 
 
 # Imported on first use, so that the Claude hook starts fast when a reply has no diagram.
