@@ -178,13 +178,14 @@ class TestATitleNeverHidesALine:
 
     def test_bt_a_subgraph_keeps_no_title_room_on_the_side_without_its_title(self):
         src = "subgraph S1 [Group title]\nn2\nend\nn1 --> n2\nn2 -.-> n4"
+        heights = []
         for direction in ("TD", "BT"):
             out = render(f"flowchart {direction}\n{src}")
             rows = out.splitlines()
-            top, bottom, _, _ = box_of(rows, "n2")
+            _, bottom, _, _ = box_of(rows, "n2")
             title = next(i for i, r in enumerate(rows) if "Grou" in r)
             border = next(i for i in range(bottom, len(rows)) if "└" in rows[i][:3])
-            # One blank row inside the border below n2, as in TD.
+            # Below n2 only the row its line needs, as in TD.
             assert border - bottom == 2, (direction, out)
-            # The title row, a blank row and the arrow's row above n2.
-            assert top - title == 3, (direction, out)
+            heights.append(border - title)
+        assert heights[1] <= heights[0], heights

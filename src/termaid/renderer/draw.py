@@ -164,6 +164,8 @@ def _mirror(
             p.draw_y = far - p.draw_y - p.draw_height
         for b in boxes:
             b.y = far - b.y - b.height
+        for sb in layout.subgraph_bounds:
+            sb.title_below = not sb.title_below
         for re in routed:
             re.draw_path = [(x, far - 1 - y) for x, y in re.draw_path]
         layout.canvas_height = far
@@ -226,7 +228,7 @@ def _place_titles(layout: GridLayout, routed: list[RoutedEdge], cs: CharSet) -> 
     clipped. Every line stays visible on the title row.
     """
     ellipsis = "." if cs.horizontal == "-" else "…"
-    rows = {max(0, sb.y) + 1 for sb in layout.subgraph_bounds}
+    rows = {sb.title_row for sb in layout.subgraph_bounds}
     crossed: dict[int, set[int]] = {}
     for re in routed:
         for (x0, y0), (x1, y1) in zip(re.draw_path, re.draw_path[1:]):
@@ -241,7 +243,7 @@ def _place_titles(layout: GridLayout, routed: list[RoutedEdge], cs: CharSet) -> 
     for sb in layout.subgraph_bounds:
         if sb.width <= 0 or sb.height <= 0 or not sb.subgraph.label:
             continue
-        x, row = max(0, sb.x), max(0, sb.y) + 1
+        x, row = max(0, sb.x), sb.title_row
         right = x + sb.width - 1
         label = sb.subgraph.label
         cuts = sorted(c for c in crossed.get(row, ()) if x < c < right)

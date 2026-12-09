@@ -351,7 +351,7 @@ def _route_member_edge(
         sides[0], sides[1], sides[2], sides[3] = sides[1], sides[0], sides[3], sides[2]
     if not into_member:
         sides = sides[2:] + sides[:2]
-    title = (sb.y + 1, sb.x + 1, sb.x + 2 + len(sb.subgraph.label))
+    title = (sb.title_row, sb.x + 1, sb.x + 2 + len(sb.subgraph.label))
     boxes = [
         (o.draw_x, o.draw_y, o.draw_x + o.draw_width - 1, o.draw_y + o.draw_height - 1)
         for nid, o in layout.placements.items() if nid != p.node_id
@@ -536,7 +536,7 @@ def _keep_runs_off_titles(routed: list[RoutedEdge], layout: GridLayout) -> None:
                 line
                 for sb in layout.subgraph_bounds
                 if sb.x <= hi and lo <= sb.x + sb.width - 1
-                for line in (sb.y, sb.y + 1, sb.y + sb.height - 1)
+                for line in (sb.y, sb.title_row, sb.y + sb.height - 1)
             }
             span = next((s for s in spans if y in s), None)
             if y not in header or span is None:

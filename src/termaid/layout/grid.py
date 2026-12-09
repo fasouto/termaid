@@ -94,6 +94,13 @@ class SubgraphBounds:
     height: int = 0
     # Width the nodes need; a wider title makes ``width`` larger.
     content_width: int = 0
+    # The title's rows are along the bottom border: in a BT layout before
+    # it is turned upside down, so that they end up under the top border.
+    title_below: bool = False
+
+    @property
+    def title_row(self) -> int:
+        return self.y + self.height - 2 if self.title_below else self.y + 1
 
 
 @dataclass
