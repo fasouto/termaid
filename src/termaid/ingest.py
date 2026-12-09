@@ -10,7 +10,7 @@ Usage:
 from __future__ import annotations
 
 import json
-import sys
+import math
 
 
 def json_to_mermaid(data: str, diagram_type: str) -> str:
@@ -39,6 +39,20 @@ def json_to_mermaid(data: str, diagram_type: str) -> str:
     return _from_tabular(data, diagram_type)
 
 
+def _number(value: object) -> float | int | None:
+    """*value* as a number: a boolean counts as 1 or 0; None for anything else."""
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (int, float)) and math.isfinite(value):
+        return value
+    return None
+
+
+def _quoted(text: object) -> str:
+    """*text* in double quotes; a quote in it can only be written as an apostrophe."""
+    return '"' + str(text).replace('"', "'") + '"'
+
+
 def _to_treemap(data: object) -> str:
     """Convert JSON to treemap-beta syntax."""
     lines = ["treemap-beta"]
@@ -47,17 +61,13 @@ def _to_treemap(data: object) -> str:
         pad = " " * indent
         if isinstance(obj, dict):
             for key, val in obj.items():
-                if isinstance(val, dict):
-                    lines.append(f'{pad}"{key}"')
+                if isinstance(val, (dict, list)):
+                    lines.append(f'{pad}{_quoted(key)}')
                     _walk(val, indent + 4)
-                elif isinstance(val, (int, float)):
-                    lines.append(f'{pad}"{key}": {val}')
-                elif isinstance(val, list):
-                    lines.append(f'{pad}"{key}"')
-                    for item in val:
-                        _walk(item, indent + 4)
+                elif (number := _number(val)) is not None:
+                    lines.append(f'{pad}{_quoted(key)}: {number}')
                 else:
-                    lines.append(f'{pad}"{key}": {val}')
+                    lines.append(f'{pad}{_quoted(key)}')
         elif isinstance(obj, list):
             for item in obj:
                 _walk(item, indent)
@@ -70,16 +80,12 @@ def _to_pie(data: object) -> str:
     """Convert JSON to pie chart syntax."""
     lines = ["pie"]
 
-    if isinstance(data, dict):
-        for key, val in data.items():
-            if isinstance(val, (int, float)):
-                lines.append(f'    "{key}" : {val}')
-    elif isinstance(data, list):
-        for item in data:
-            if isinstance(item, dict):
-                for key, val in item.items():
-                    if isinstance(val, (int, float)):
-                        lines.append(f'    "{key}" : {val}')
+    items = [data] if isinstance(data, dict) else data if isinstance(data, list) else []
+    for item in items:
+        if isinstance(item, dict):
+            for key, val in item.items():
+                if (number := _number(val)) is not None:
+                    lines.append(f'    {_quoted(key)} : {number}')
 
     return "\n".join(lines)
 
@@ -120,28 +126,32 @@ def _to_flowchart(data: object) -> str:
         or {"nodes": [...], "edges": [...]}
     """
     lines = ["graph TD"]
+    ids: dict[str, str] = {}
 
-    if isinstance(data, list):
-        for item in data:
-            if isinstance(item, dict):
-                src = item.get("from") or item.get("source") or item.get("src")
-                tgt = item.get("to") or item.get("target") or item.get("dst")
-                label = item.get("label", "")
-                if src and tgt:
-                    if label:
-                        lines.append(f"    {src}-->|{label}|{tgt}")
-                    else:
-                        lines.append(f"    {src}-->{tgt}")
-    elif isinstance(data, dict):
-        edges = data.get("edges", [])
-        for item in edges:
-            if isinstance(item, dict):
-                src = item.get("from") or item.get("source")
-                tgt = item.get("to") or item.get("target")
-                if src and tgt:
-                    lines.append(f"    {src}-->{tgt}")
+    def node(name: object) -> str:
+        # Each name gets a plain id, and the name itself is the node's label.
+        key = str(name)
+        if key not in ids:
+            ids[key] = f"n{len(ids) + 1}"
+            return f"{ids[key]}[{_escaped(key)}]"
+        return ids[key]
+
+    edges = data if isinstance(data, list) else data.get("edges", []) if isinstance(data, dict) else []
+    for item in edges:
+        if isinstance(item, dict):
+            src = item.get("from") or item.get("source") or item.get("src")
+            tgt = item.get("to") or item.get("target") or item.get("dst")
+            label = item.get("label", "") if isinstance(data, list) else ""
+            if src and tgt:
+                arrow = f"-->|{_escaped(label)}|" if label else "-->"
+                lines.append(f"    {node(src)}{arrow}{node(tgt)}")
 
     return "\n".join(lines)
+
+
+def _escaped(text: object) -> str:
+    """*text* as a quoted flowchart label, its quotes and # written as entity codes."""
+    return '"' + str(text).replace("#", "#35;").replace('"', "#quot;") + '"'
 
 
 def _to_xychart(data: object) -> str:
@@ -154,11 +164,14 @@ def _to_xychart(data: object) -> str:
     """
     lines = ["xychart-beta"]
 
-    if isinstance(data, list) and all(isinstance(v, (int, float)) for v in data):
+    def values(items: list) -> str:
+        # A value that is no number keeps its place as 0.
+        return ", ".join(str(_number(v) or 0) for v in items)
+
+    if isinstance(data, list):
         cats = [str(i + 1) for i in range(len(data))]
         lines.append(f"    x-axis [{', '.join(cats)}]")
-        vals = ", ".join(str(v) for v in data)
-        lines.append(f"    bar [{vals}]")
+        lines.append(f"    bar [{values(data)}]")
 
     elif isinstance(data, dict):
         # Check if keys are dataset types (bar/line)
@@ -171,14 +184,11 @@ def _to_xychart(data: object) -> str:
             lines.append(f"    x-axis [{', '.join(cats)}]")
             for key in ("bar", "line"):
                 if key in data and isinstance(data[key], list):
-                    vals = ", ".join(str(v) for v in data[key])
-                    lines.append(f"    {key} [{vals}]")
+                    lines.append(f"    {key} [{values(data[key])}]")
         else:
             # Keys are categories, values are numbers
-            cats = list(data.keys())
-            vals = [data[k] for k in cats if isinstance(data[k], (int, float))]
-            lines.append(f"    x-axis [{', '.join(cats)}]")
-            lines.append(f"    bar [{', '.join(str(v) for v in vals)}]")
+            lines.append(f"    x-axis [{', '.join(_quoted(k) for k in data)}]")
+            lines.append(f"    bar [{values(list(data.values()))}]")
 
     return "\n".join(lines)
 
@@ -212,15 +222,13 @@ def _from_tabular(data: str, diagram_type: str) -> str:
     if diagram_type == "treemap":
         lines = ['treemap-beta', '    "data"']
         for label, val in entries:
-            safe = label.replace('"', "'")
-            lines.append(f'        "{safe}": {val}')
+            lines.append(f'        {_quoted(label)}: {val}')
         return "\n".join(lines)
 
     if diagram_type == "pie":
         lines = ["pie"]
         for label, val in entries:
-            safe = label.replace('"', "'")
-            lines.append(f'    "{safe}" : {val}')
+            lines.append(f'    {_quoted(label)} : {val}')
         return "\n".join(lines)
 
     raise ValueError(f"Tabular input not supported for {diagram_type}")
