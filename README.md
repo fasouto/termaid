@@ -322,10 +322,10 @@ gitGraph
 ```
 
 ```
-  main    ───●─────●──────┼──────────────●──────●─
+  main    ───●─────●──────┬──────────────●──────●─
            init  feat     │             fix   merge
                           │                     │
-  develop                 ●───────●─────────────┼
+  develop                 ●───────●─────────────┘
                         dev-1   dev-2
 ```
 
@@ -352,16 +352,16 @@ gantt
 ```
 
 ```
-                                          Project Plan
+                                         Project Plan
 
  Design          │
    Wireframes    │░░░░░░░░░░░░░
    Prototypes    │       ▓▓▓▓▓▓▓▓▓▓▓▓▓
  Development     │
    Frontend      │                    ██████████████████████████████
-   Backend       │              ███████████████████████████████████████████████
-                 └┬─────────┬─────────┬─────────┬─────────┬─────────┬─────────┬
-               Jan 01    Jan 11    Jan 21    Jan 31    Feb 10    Feb 20    Mar 01
+   Backend       │              ██████████████████████████████████████████████
+                 └┬────────┬─────────┬─────────┬─────────┬─────────┬─────────┬
+               Jan 01   Jan 11    Jan 21    Jan 31    Feb 10    Feb 20    Mar 01
 ```
 
 **Tasks:** `done`, `active`, `crit`, `milestone` tags, `after id` dependencies, durations in Mermaid's units (`30d`, `2w`, `3M`, `1.5h`, `45m`, `1.2s`, `406ms`)
@@ -760,7 +760,7 @@ actual and target widths in `details`. With `--strict-width` it is an error.
 
 ## Gallery
 
-See the [examples page](https://fasouto.github.io/termaid-web/examples.html) for rendered examples of all 18 supported diagram types.
+See the [examples page](https://termaid.com/examples.html) for rendered examples of the supported diagram types.
 
 ## Why?
 
