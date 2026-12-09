@@ -90,15 +90,17 @@ def render_graph_canvas(
     # A label with no room by its own line asks for the few columns it
     # needs there, and the drawing is made again with them.
     room: list[tuple[int, int]] = []
-    canvas = _draw(graph, layout, routed, notes, cs, rounded_edges, inline_edge_labels, room)
-    if room:
+    canvas = _draw(graph, layout, routed, notes, junctions, cs, rounded_edges, inline_edge_labels, room)
+    # Junction points are fixed cells, so a drawing that has them is not widened.
+    if room and not junctions:
         _widen(layout, routed, notes, room)
-        canvas = _draw(graph, layout, routed, notes, cs, rounded_edges, inline_edge_labels, None)
+        canvas = _draw(graph, layout, routed, notes, junctions, cs, rounded_edges, inline_edge_labels, None)
     return canvas
 
 
 def _draw(
-    graph: Graph, layout: GridLayout, routed: list[RoutedEdge], notes: list[_NoteBox], cs: CharSet,
+    graph: Graph, layout: GridLayout, routed: list[RoutedEdge], notes: list[_NoteBox],
+    junctions: dict[tuple[int, int], set[tuple[int, int]]], cs: CharSet,
     rounded_edges: bool, inline_edge_labels: bool, room: list[tuple[int, int]] | None,
 ) -> Canvas:
     # Create canvas (add some margin)
