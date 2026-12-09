@@ -206,6 +206,33 @@ class TestOutsideNodeBetweenMembers:
             assert not _touch(client, subgraph_box(lines, title)), out
 
 
+class TestTitleRowCrossedAsDrawn:
+    """A box widens for its title where lines cross the title row as they
+    are drawn, not only where they were foreseen to meet its nodes."""
+
+    def test_lines_into_one_node_side_by_side(self):
+        src = (
+            "flowchart TD\n  a[Order] -->|card| pay[Pay]\n  a -->|cash| pay\n  a --> pay\n"
+            "  subgraph S [Payment step]\n    pay\n  end\n"
+        )
+        assert "Payment step" in render(src), render(src)
+
+    def test_a_line_that_crosses_the_row_away_from_its_node(self):
+        src = (
+            "flowchart RL\n  n3[[DB]]\n  n5[[End]]\n  n0 <--> n1\n  n0 -->|go| n2\n  n2 --> n3\n"
+            "  n1 <--> n4\n  n3 -.->|send email| n8\n  n4 --> n10\n  n8 --> n11\n  n11 -.-> n5\n"
+            "  subgraph S1 [Group title]\n    n5\n    n8\n    n4\n  end\n"
+        )
+        assert "Group title" in render(src), render(src)
+
+    def test_no_wider_than_the_title_where_no_line_crosses_it(self):
+        src = (
+            "flowchart TD\n  n0 --> n1\n  n0 -->|l2| n2\n  n1 --> n3\n  n3 -->|l4| n4\n  n3 --> n2\n"
+            "  subgraph S0 [A much longer group title]\n    n4\n    n3\n  end\n"
+        )
+        assert "│ A much longer group title │" in render(src), render(src)
+
+
 class TestBoxAroundItsOwnLine:
     """A box grows over the lane beside its nodes to hold a line of its own
     that runs there, and so reached the node past that lane."""
