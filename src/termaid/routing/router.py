@@ -90,12 +90,51 @@ def layout_and_route(
             break
         extra, layout, routed = grown, next_layout, next_routed
     lanes = _cramped_arrow_lanes(routed, layout, graph.direction.normalized().is_vertical)
-    if lanes:
+    boxes = _cramped_sides(routed, graph)
+    if lanes or boxes:
         layout = compute_layout(
-            graph, padding_x, padding_y, gap, max_label_width, extra, lanes, inline_labels=inline_labels,
+            graph, padding_x, padding_y, gap, max_label_width, extra, lanes,
+            inline_labels=inline_labels, min_boxes=boxes,
         )
         routed = route_edges(graph, layout)
     return layout, routed
+
+
+def _cramped_sides(routed: list[RoutedEdge], graph: Graph) -> dict[str, tuple[int, int]]:
+    """The boxes with a side too short to give each edge arriving there its
+    own arrowhead, with the inner width and height that side needs.
+
+    Edges that still end on one point after spreading had no room to
+    spread: each lane needs a cell of the side, and so does an edge
+    leaving from that point. Only the side edges flow into counts; back
+    edges meet a side in a lane of their own.
+    """
+    forward = AttachDir.TOP if graph.direction.normalized().is_vertical else AttachDir.LEFT
+    bus_of = {i: key for key, idxs in bus_edges(graph).items() for i in idxs}
+    ends: dict[tuple[int, int], list[RoutedEdge]] = {}
+    starts: dict[tuple[int, int], list[RoutedEdge]] = {}
+    for re in routed:
+        if len(re.draw_path) >= 2 and not re.edge.is_self_reference and not re.edge.target_is_subgraph:
+            ends.setdefault(re.draw_path[-1], []).append(re)
+            starts.setdefault(re.draw_path[0], []).append(re)
+    boxes: dict[str, tuple[int, int]] = {}
+    for point, arrivals in ends.items():
+        lanes = {bus_of.get(re.index, re.index) for re in arrivals}
+        if len(lanes) < 2 or _alike([arrivals]) or arrivals[0].end_dir is not forward:
+            continue
+        pairs = {(re.edge.source, re.edge.target) for re in arrivals}
+        leaving = [
+            d for d in starts.get(point, ())
+            if (d.edge.target, d.edge.source) not in pairs
+        ]
+        need = len(lanes) + bool(leaving)
+        target = arrivals[0].edge.target
+        width, height = boxes.get(target, (0, 0))
+        if forward is AttachDir.TOP:
+            boxes[target] = (max(width, need), height)
+        else:
+            boxes[target] = (width, max(height, need))
+    return boxes
 
 
 def _cramped_arrow_lanes(
@@ -803,10 +842,12 @@ def _apply_spread(
             return
         # Check that all edges have enough approach distance. Beside a
         # departure one cell less will do: unspread, the arrival reads as
-        # part of the departing line.
+        # part of the departing line. Edges that may share a trunk merge
+        # rather than squeeze; others take a tight ``╰►`` rather than
+        # lose their own arrowhead.
         min_gap = min(abs(px - re.draw_path[-2][0]) for lane in lanes for re in lane)
-        if min_gap < (3 if departure else 4):
-            return  # not enough room for clean corner + arrow
+        if min_gap < ((3 if departure else 4) if _alike(lanes) else 2):
+            return
         for lane, offset in zip(order, shifts):
             if offset == 0:
                 continue
@@ -822,9 +863,24 @@ def _apply_spread(
                     re.draw_path[0] = (adj_x, new_y)
                 elif len(re.draw_path) > 2 and re.draw_path[-3][0] == adj_x:
                     re.draw_path[-2] = (adj_x, new_y)
+                elif len(re.draw_path) == 2 and abs(px - adj_x) >= 4:
+                    # A straight edge whose source cannot move steps across
+                    # halfway, not along its source's border.
+                    mid = (adj_x + px) // 2
+                    re.draw_path[1:1] = [(mid, adj_y), (mid, new_y)]
                 else:
                     re.draw_path.insert(-1, (adj_x, new_y))
                 _drop_straight_corner(re.draw_path)
+
+
+def _alike(lanes: list[list[RoutedEdge]]) -> bool:
+    """Whether the edges are unlabelled and look the same where they
+    arrive, so one trunk and arrowhead can stand for them all."""
+    looks = {
+        (re.edge.style, re.edge.has_arrow_end, re.edge.arrow_type_end)
+        for lane in lanes for re in lane
+    }
+    return len(looks) == 1 and not any(re.edge.label for lane in lanes for re in lane)
 
 
 def _drop_straight_corner(path: list[tuple[int, int]]) -> None:

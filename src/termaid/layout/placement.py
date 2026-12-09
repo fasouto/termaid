@@ -230,6 +230,7 @@ def compute_sizes(
     gap: int = 4,
     max_label_width: int | None = None,
     inline_labels: bool = True,
+    min_boxes: dict[str, tuple[int, int]] | None = None,
 ) -> None:
     """Compute column widths and row heights based on node content.
 
@@ -297,6 +298,10 @@ def compute_sizes(
         elif node_loops:
             # The loops sit side by side under the box.
             content_width = max(content_width, sum(loop_reach(e) + 1 for e in node_loops))
+
+        if min_boxes and nid in min_boxes:
+            content_width = max(content_width, min_boxes[nid][0])
+            content_height = max(content_height, min_boxes[nid][1])
 
         # Ensure minimum sizes
         content_width = max(content_width, 3)

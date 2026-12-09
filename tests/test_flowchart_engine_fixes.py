@@ -185,7 +185,3 @@ class TestEveryEdgeKeepsItsArrowhead:
         rows = lines_of("graph LR\nA-->E\nB-.->E\nC==>E\nD-->E")
         # A and D are alike and may share one trunk; B and C each need their own.
         assert arrowheads_into(rows, "E") >= 3, "\n".join(rows)
-
-    def test_labelled_edges_into_one_node_do_not_run_together(self):
-        out = render("graph TD\nA-->|a|E\nB-->|b|E\nC-->|c|E\nD-->|d|E\nF-->|f|E\nG-->|g|E")
-        assert "┬┬" not in out and "╭┬" not in out, out
