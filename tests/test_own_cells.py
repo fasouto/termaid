@@ -76,3 +76,30 @@ class TestALoopIsALoopOfItsOwn:
         out = render("graph TD\nA-->B\nB-->B\nB-->A\nB-->C")
         assert arrowheads_into(out, "B") == 2, out
         assert "┼" not in out and "┴" not in out, out
+
+
+VERTICAL = "│┃║╎┆┊┇┋╏▲▼├┤┼┬┴╭╮╰╯┌┐└┘"
+
+
+def lines_cut_by(out: str, label: str) -> list[int]:
+    """Columns where the row holding *label* breaks a line that runs on
+    above and below it."""
+    rows = out.splitlines()
+    r = next(i for i, row in enumerate(rows) if label in row)
+    start = rows[r].index(label)
+
+    def cell(i: int, c: int) -> str:
+        return rows[i][c] if 0 <= i < len(rows) and c < len(rows[i]) else " "
+
+    return [
+        c for c in range(start, start + len(label))
+        if cell(r - 1, c) in VERTICAL and cell(r + 1, c) in VERTICAL
+    ]
+
+
+class TestALabelOnlyOnItsOwnLine:
+    def test_a_label_covers_no_other_edge(self):
+        out = render("flowchart TD\n    n2 -->|check stock levels| n3\n    n2 ==> n4\n    n3 --- n2")
+        assert lines_cut_by(out, "check stock levels") == [], out
+        # The thick edge keeps its run across to n4.
+        assert "━" in out, out
