@@ -3,6 +3,8 @@ something else: a loop on another edge's lane, a label on another edge's
 line, an arrival on another edge's slot."""
 from __future__ import annotations
 
+import re
+
 import pytest
 
 import termaid.routing.router as router
@@ -79,6 +81,23 @@ class TestALoopIsALoopOfItsOwn:
         assert arrowheads_into(out, "B") == 2, out
         assert "┼" not in out and "┴" not in out, out
 
+    @pytest.mark.parametrize("options", [{}, {"gap": 1, "padding_x": 0, "max_label_width": 1}])
+    def test_a_loop_leaves_room_for_an_edge_into_the_next_box(self, options):
+        # Every side of n2 is taken, and its loop runs in the lane in front
+        # of n3, where n1's edge comes in after going round n2.
+        out = render(
+            "flowchart BT\n    n0 -.-> n1\n    n0 -.-> n2\n    n0 --> n3\n    n4 --- n7\n"
+            "    n2 -->|x| n9\n    n1 --> n10\n    n9 <--> n11\n    n2 --- n2\n"
+            "    n5 ---|timeout after 30s| n10\n    n11 <-->|next step5| n1\n"
+            "    n3 ==>|next step6| n7\n    n1 ---|valid| n3",
+            **options,
+        )
+        row = next(r for r in out.splitlines() if re.search(r"\bn2\b", r))
+        at = re.search(r"\bn2\b", row).start()
+        # The box keeps its sides: no line runs through it.
+        assert row[:at].rstrip()[-1] in "│├", out
+        assert row[at + 2:].lstrip()[0] in "│├┤", out
+
 
 VERTICAL = "│┃║╎┆┊┇┋╏▲▼├┤┼┬┴╭╮╰╯┌┐└┘"
 
@@ -143,6 +162,21 @@ class TestALabelOnlyOnItsOwnLine:
         for word in ("check stock", "levels"):
             assert word_cells(out, word) & touching, out
 
+    def test_a_label_with_no_room_by_its_line_gets_room_there(self):
+        out = render("flowchart TD\n    n2 -->|check stock levels| n3\n    n2 ==> n4\n    n3 --- n2")
+        rows = out.splitlines()
+        top, _, left, right = box_of(rows, "n3")
+        col = next(c for c in range(left, right + 1) if rows[top - 1][c] == "▼")
+        line, r = set(), top - 1
+        while rows[r][col] in "▼│":
+            line.add((r, col))
+            r -= 1
+        touching = {(r, c + dc) for r, c in line for dc in (1, -1)}
+        for word in ("check", "stock", "levels"):
+            assert word_cells(out, word) & touching, out
+        # A few columns more than the 27 it took, not the label's width.
+        assert max(map(len, rows)) <= 27 + 3, out
+
 
 class TestArrivalsKeepTheOrderOfTheirSources:
     def test_lr_an_edge_from_below_arrives_below_the_straight_one(self):
@@ -154,6 +188,22 @@ class TestArrivalsKeepTheOrderOfTheirSources:
         assert "yes" in rows[a_row] and "►" in rows[a_row], out
         arrows = [i for i, r in enumerate(rows) if "►" in r]
         assert len(arrows) == 2 and arrows[1] > a_row, out
+
+    @pytest.mark.parametrize("direction", ["LR", "TD"])
+    def test_labelled_arrivals_from_one_side_nest_without_sharing_a_line(self, direction):
+        out = render(
+            f"flowchart {direction}\n    A-->|yes|C\n    B-->|no|C\n    D-->|maybe|C\n    A-->B\n    B-->D"
+        )
+        rows = out.splitlines()
+        d_top, d_bottom, d_left, d_right = box_of(rows, "D")
+        c_top, _, c_left, _ = box_of(rows, "C")
+        if direction == "LR":
+            gap = [r[d_right + 1:c_left] for r in rows]
+        else:
+            gap = rows[d_bottom + 1:c_top]
+        # Each edge turns into C on its own line: no junction where two meet.
+        assert not any(ch in "┼├┤┬┴" for row in gap for ch in row), out
+        assert arrowheads_into(out, "C") == 3, out
 
 
 class TestParallelLabelledEdges:

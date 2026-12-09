@@ -257,6 +257,15 @@ def loop_sides(
     return sides
 
 
+def loop_shares_lane(layout: GridLayout, nid: str) -> bool:
+    """Whether a node's loops run in a lane other edges need too: past a
+    side its own edges take, or in front of a side of the next box that
+    edges reach. Such loops keep short of the middle of the lane, where
+    those edges run, and leave the lane open to them."""
+    lane = loop_lane(layout.placements[nid], layout.loop_sides[nid])
+    return any(loop_lane(layout.placements[n], side) == lane for n, side in layout.side_ends)
+
+
 def loop_depth(edge: Edge, side: AttachDir) -> int:
     """How far a loop runs out from its side of the box."""
     return loop_reach(edge) if side in (AttachDir.LEFT, AttachDir.RIGHT) else 2
