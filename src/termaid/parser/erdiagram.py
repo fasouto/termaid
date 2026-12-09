@@ -9,14 +9,19 @@ from ..utils import line_breaks
 # Direction line
 _DIRECTION_RE = re.compile(r"^\s*direction\s+(TB|LR|BT|RL|TD)\s*$", re.IGNORECASE)
 
-# An entity name, bare or quoted: CUSTOMER, LINE-ITEM, "DELIVERY ADDRESS"
-_QUOTED_ENTITY = r'(?:"([^"]+)"|(\w+(?:-\w+)*))'
+# An entity name, bare or quoted: CUSTOMER, LINE-ITEM, "DELIVERY ADDRESS".
+# A style class after it (PERSON:::foo) is read and dropped.
+_STYLE_CLASS = r'(?::::[\w-]+)?'
+_QUOTED_ENTITY = r'(?:"([^"]+)"|(\w+(?:-\w+)*))' + _STYLE_CLASS
 
 # An entity on its own line, with an optional alias and body:
 # CUSTOMER, p[Person] {, "Customer Account" {
 _ENTITY_RE = re.compile(
-    r'^\s*' + _QUOTED_ENTITY + r'(?:\[("[^"]*"|\w+)\])?\s*(\{)?\s*$'
+    r'^\s*' + _QUOTED_ENTITY + r'(?:\[("[^"]*"|\w+)\])?' + _STYLE_CLASS + r'\s*(\{)?\s*$'
 )
+
+# Subgraphs are not drawn; their entities are
+_SUBGRAPH_RE = re.compile(r"^\s*subgraph\b")
 
 # Attribute inside entity body: type name [PK|FK|UK[, PK|FK|UK]] ["comment"]
 _ATTR_RE = re.compile(
@@ -109,6 +114,7 @@ def parse_er_diagram(text: str) -> ERDiagram:
     diagram = ERDiagram()
     lines = text.split("\n")
     i = 0
+    open_subgraphs = 0
 
     while i < len(lines):
         stripped = lines[i].strip()
@@ -124,6 +130,13 @@ def parse_er_diagram(text: str) -> ERDiagram:
 
         # Closing brace (stray)
         if stripped == "}":
+            continue
+
+        if _SUBGRAPH_RE.match(stripped):
+            open_subgraphs += 1
+            continue
+        if stripped == "end" and open_subgraphs:
+            open_subgraphs -= 1
             continue
 
         # Direction
