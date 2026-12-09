@@ -239,7 +239,9 @@ def _warnings(source: str) -> list[str]:
         if text.startswith(keyword):
             parse_fn = getattr(importlib.import_module(f".parser.{module}", __name__), function)
             return parse_fn(text).warnings
-    return _parse_graph(text).warnings
+    # The flowchart, state and architecture parsers record no warnings, so
+    # they are not run a second time for none.
+    return []
 
 
 class _Rendered(NamedTuple):
