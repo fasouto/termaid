@@ -23,7 +23,7 @@ def _entity(name: str) -> str:
 # An entity on its own line, with an optional alias and body:
 # CUSTOMER, p[Person] {, "Customer Account" {
 _ENTITY_RE = re.compile(
-    r'^\s*' + _entity("e") + r'(?:\[(?P<alias>"[^"]*"|\w+)\])?' + _STYLE_CLASS + r'\s*(?P<body>\{)?\s*$'
+    r'^\s*' + _entity("e") + r'(?:\[(?P<alias>"[^"]*"|\w+)\])?' + _STYLE_CLASS + r'\s*(?:(?P<body>\{)\s*)?$'
 )
 
 # Subgraphs are not drawn; their entities are
