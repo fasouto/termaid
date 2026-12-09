@@ -78,6 +78,15 @@ class TestReviewFindings:
         assert "many" in render('classDiagram\nA "1"   -->   "many"   B : has')
         assert time.perf_counter() - start < 1
 
+    def test_an_er_line_of_blanks_is_read_at_once(self):
+        import time
+        from termaid import render
+        start = time.perf_counter()
+        for line in ("A" + " " * 20000 + "x", "class" + " " * 20000 + "!", "A ||--o{ B : x" + " " * 20000 + "y"):
+            render("erDiagram\n" + line)
+        assert "ORDER" in render("erDiagram\n  ORDER   {\n    int id\n  }")
+        assert time.perf_counter() - start < 1
+
     def test_a_packet_field_of_a_hundred_million_bits_is_not_drawn(self):
         import time
         from termaid import render

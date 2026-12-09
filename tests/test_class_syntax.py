@@ -131,3 +131,53 @@ class TestBreaksAndNamespaces:
                      "    class UserService {\n      +login()\n    }\n  }")
         assert "Authentication Service" in out and "UserService" in out and "+login()" in out
         assert "Auth[" not in out
+
+
+class TestNamesWithDotsAndDashes:
+    def test_relationships(self):
+        src = "classDiagram\n  A-B <|-- C\n  X.Y --> C\n  X.Y..>Z\n  a-b-c--d.e"
+        d = parse_class_diagram(src)
+        assert not d.warnings
+        assert set(d.classes) == {"A-B", "C", "X.Y", "Z", "a-b-c", "d.e"}
+        assert [(r.source, r.target, r.line_style) for r in d.relationships] == [
+            ("A-B", "C", "solid"), ("X.Y", "C", "solid"), ("X.Y", "Z", "dashed"), ("a-b-c", "d.e", "solid")]
+        out = render(src)
+        for name in ("A-B", "C", "X.Y", "Z", "a-b-c", "d.e"):
+            assert name in out, name
+
+    def test_class_statement_member_and_note(self):
+        src = 'classDiagram\n  class A-B {\n    +run()\n  }\n  X.Y : +id\n  note for A-B "hi"'
+        d = parse_class_diagram(src)
+        assert not d.warnings
+        assert set(d.classes) == {"A-B", "X.Y"}
+        out = render(src)
+        assert "A-B" in out and "X.Y" in out and "+run()" in out and "+id" in out
+
+    def test_a_class_named_through_its_namespace(self):
+        src = "classDiagram\n  namespace X {\n    class A\n  }\n  A --> X.B"
+        d = parse_class_diagram(src)
+        assert not d.warnings
+        assert set(d.classes) == {"A", "X.B"}
+        assert "X.B" in render(src)
+
+
+class TestEndMarksBesideNames:
+    """An o is an end mark only where it stands apart from the names around it."""
+
+    def test_mark_apart_from_the_name(self):
+        d = parse_class_diagram("classDiagram\n  Boo --o Bar\n  Foo o-- Baz\n  Qux --oQuux")
+        assert [(r.source, r.source_marker, r.target_marker, r.target) for r in d.relationships] == [
+            ("Boo", "", "o", "Bar"), ("Foo", "o", "", "Baz"), ("Qux", "", "", "oQuux")]
+
+    def test_o_that_starts_a_name_is_the_name(self):
+        out = render("classDiagram\n  Boo--oBar")
+        assert "oBar" in out and "◇" not in out
+
+    def test_names_ending_in_o_or_x_keep_their_last_letter(self):
+        src = "classDiagram\n  Fooo--Box\n  Taxo*--Lux\n  Duo<|--Max"
+        d = parse_class_diagram(src)
+        assert set(d.classes) == {"Fooo", "Box", "Taxo", "Lux", "Duo", "Max"}
+        assert [(r.source_marker, r.target_marker) for r in d.relationships] == [("", ""), ("*", ""), ("<|", "")]
+        out = render(src)
+        for name in ("Fooo", "Box", "Taxo", "Lux", "Duo", "Max"):
+            assert name in out, name
