@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import math
+from decimal import Decimal
 
 
 def json_to_mermaid(data: str, diagram_type: str) -> str:
@@ -48,9 +49,22 @@ def _number(value: object) -> float | int | None:
     return None
 
 
+def _one_line(text: object) -> str:
+    """*text* on one line: a line break in a name would start a new statement."""
+    return " ".join(str(text).split("\n")).replace("\r", " ")
+
+
+def _plain(number: float | int) -> str:
+    """*number* written without an exponent, which the chart parsers do not read."""
+    if isinstance(number, int):
+        return str(number)
+    text = format(Decimal(repr(number)), "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
 def _quoted(text: object) -> str:
     """*text* in double quotes; a quote in it can only be written as an apostrophe."""
-    return '"' + str(text).replace('"', "'") + '"'
+    return '"' + _one_line(text).replace('"', "'") + '"'
 
 
 def _to_treemap(data: object) -> str:
@@ -65,7 +79,7 @@ def _to_treemap(data: object) -> str:
                     lines.append(f'{pad}{_quoted(key)}')
                     _walk(val, indent + 4)
                 elif (number := _number(val)) is not None:
-                    lines.append(f'{pad}{_quoted(key)}: {number}')
+                    lines.append(f'{pad}{_quoted(key)}: {_plain(number)}')
                 else:
                     lines.append(f'{pad}{_quoted(key)}')
         elif isinstance(obj, list):
@@ -85,7 +99,7 @@ def _to_pie(data: object) -> str:
         if isinstance(item, dict):
             for key, val in item.items():
                 if (number := _number(val)) is not None:
-                    lines.append(f'    {_quoted(key)} : {number}')
+                    lines.append(f'    {_quoted(key)} : {_plain(number)}')
 
     return "\n".join(lines)
 
@@ -98,24 +112,29 @@ def _to_mindmap(data: object) -> str:
         pad = " " * indent
         if isinstance(obj, dict):
             for key, val in obj.items():
-                lines.append(f"{pad}{key}")
+                lines.append(f"{pad}{_mindmap_label(key)}")
                 if isinstance(val, dict):
                     _walk(val, indent + 2)
                 elif isinstance(val, list):
                     for item in val:
                         if isinstance(item, str):
-                            lines.append(f"{pad}  {item}")
+                            lines.append(f"{pad}  {_mindmap_label(item)}")
                         elif isinstance(item, dict):
                             _walk(item, indent + 2)
         elif isinstance(obj, list):
             for item in obj:
                 if isinstance(item, str):
-                    lines.append(f"{pad}{item}")
+                    lines.append(f"{pad}{_mindmap_label(item)}")
                 elif isinstance(item, dict):
                     _walk(item, indent)
 
     _walk(data)
     return "\n".join(lines)
+
+
+def _mindmap_label(text: object) -> str:
+    """*text* as a mindmap node whose brackets and blanks are its text, not a shape."""
+    return "[" + _quoted(text) + "]"
 
 
 def _to_flowchart(data: object) -> str:
@@ -139,10 +158,10 @@ def _to_flowchart(data: object) -> str:
     edges = data if isinstance(data, list) else data.get("edges", []) if isinstance(data, dict) else []
     for item in edges:
         if isinstance(item, dict):
-            src = item.get("from") or item.get("source") or item.get("src")
-            tgt = item.get("to") or item.get("target") or item.get("dst")
+            src = next((item[k] for k in ("from", "source", "src") if item.get(k) is not None), None)
+            tgt = next((item[k] for k in ("to", "target", "dst") if item.get(k) is not None), None)
             label = item.get("label", "") if isinstance(data, list) else ""
-            if src and tgt:
+            if src is not None and tgt is not None:
                 arrow = f"-->|{_escaped(label)}|" if label else "-->"
                 lines.append(f"    {node(src)}{arrow}{node(tgt)}")
 
@@ -151,7 +170,7 @@ def _to_flowchart(data: object) -> str:
 
 def _escaped(text: object) -> str:
     """*text* as a quoted flowchart label, its quotes and # written as entity codes."""
-    return '"' + str(text).replace("#", "#35;").replace('"', "#quot;") + '"'
+    return '"' + _one_line(text).replace("#", "#35;").replace('"', "#quot;") + '"'
 
 
 def _to_xychart(data: object) -> str:
@@ -166,7 +185,7 @@ def _to_xychart(data: object) -> str:
 
     def values(items: list) -> str:
         # A value that is no number keeps its place as 0.
-        return ", ".join(str(_number(v) or 0) for v in items)
+        return ", ".join(_plain(_number(v) or 0) for v in items)
 
     if isinstance(data, list):
         cats = [str(i + 1) for i in range(len(data))]
@@ -193,6 +212,17 @@ def _to_xychart(data: object) -> str:
     return "\n".join(lines)
 
 
+def _tabular_number(token: str) -> float | None:
+    """*token* as a finite number written with digits, or None."""
+    if not token[:1].isdigit() and token[:1] not in "+-.":
+        return None
+    try:
+        value = float(token.replace("_", "x"))
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
+
+
 def _from_tabular(data: str, diagram_type: str) -> str:
     """Parse tabular input (like du output) into Mermaid syntax.
 
@@ -205,16 +235,12 @@ def _from_tabular(data: str, diagram_type: str) -> str:
             continue
         parts = line.split(None, 1)
         if len(parts) == 2:
-            try:
-                val = float(parts[0])
-                entries.append((parts[1], val))
-            except ValueError:
-                # Try reversed: label<tab>number
-                try:
-                    val = float(parts[1])
-                    entries.append((parts[0], val))
-                except ValueError:
-                    continue
+            first, second = _tabular_number(parts[0]), _tabular_number(parts[1])
+            if first is not None:
+                entries.append((parts[1], first))
+            elif second is not None:
+                # Reversed: label<tab>number
+                entries.append((parts[0], second))
 
     if not entries:
         raise ValueError("Could not parse input as JSON or tabular data")
@@ -222,13 +248,13 @@ def _from_tabular(data: str, diagram_type: str) -> str:
     if diagram_type == "treemap":
         lines = ['treemap-beta', '    "data"']
         for label, val in entries:
-            lines.append(f'        {_quoted(label)}: {val}')
+            lines.append(f'        {_quoted(label)}: {_plain(val)}')
         return "\n".join(lines)
 
     if diagram_type == "pie":
         lines = ["pie"]
         for label, val in entries:
-            lines.append(f'    {_quoted(label)} : {val}')
+            lines.append(f'    {_quoted(label)} : {_plain(val)}')
         return "\n".join(lines)
 
     raise ValueError(f"Tabular input not supported for {diagram_type}")

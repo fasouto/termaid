@@ -289,3 +289,9 @@ class TestJoinedEmoji:
         from termaid.utils import display_width
         lines = render("flowchart LR\n  A[👨‍👩‍👧 Family] --> B\n").split("\n")
         assert len({display_width(line[:line.index("├") + 1] if "├" in line else line[:line.index("┐") + 1] if "┐" in line else line[:line.index("┘") + 1]) for line in lines}) == 1, lines
+
+    def test_a_joiner_joins_only_emoji(self):
+        from termaid.utils import iter_cells
+        assert [w for _, w in iter_cells("日\u200d本")] == [2, 2]      # CJK letters keep their cells
+        assert [w for _, w in iter_cells("👨\u200dx")] == [2, 1]      # a plain letter is not joined
+        assert [w for _, w in iter_cells("a\ufe0f")] == [1]           # a letter with a stray selector

@@ -96,3 +96,29 @@ def test_a_chart_value_that_is_not_a_number_keeps_its_place():
     column = labels.index("c")
     assert any(line[column:column + 1] == "█" for line in out.split("\n")), out
     assert not any(line[labels.index("b"):labels.index("b") + 1] == "█" for line in out.split("\n")), out
+
+
+class TestSecondReviewFindings:
+    """Inputs a review of the changes after 0.15.0 found raising from render()."""
+
+    @pytest.mark.parametrize("source", [
+        "block-beta\n  columns " + "9" * 5000 + "\n  a b\n",
+        "block-beta\n  A:" + "9" * 5000 + "\n",
+        "gantt\n dateFormat YYYY-MM-DD\n tickInterval " + "9" * 5000 + "day\n section s\n t :2024-01-01,2d\n",
+        "graph LR\n A-->B\n linkStyle " + "9" * 5000 + " stroke:red\n",
+        'packet-beta\n 0-' + "9" * 5000 + ': "x"\n',
+        "treeView-beta\n  ├── \n",
+        "treeView-beta\n├── \n└── a\n",
+    ])
+    def test_it_draws_or_draws_nothing_and_never_raises(self, source):
+        from termaid import render
+        assert isinstance(render(source), str)
+
+    @pytest.mark.parametrize("header, line", [
+        ("mindmap", "n"), ("treemap-beta", '"n"'), ("block-beta", "block:b"),
+    ])
+    def test_nesting_too_deep_to_walk_draws_nothing(self, header, line):
+        from termaid import render, render_styled
+        source = header + "\n" + "".join(" " * i + f"{line}{i}\n" for i in range(1, 1500))
+        assert isinstance(render(source), str)
+        assert isinstance(render_styled(source), dict)

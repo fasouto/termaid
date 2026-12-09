@@ -40,9 +40,16 @@ def _frontmatter_title(source: str) -> str:
     return title.group(1).strip("\"'") if title else ""
 
 
+_MAX_DIGITS = 400
+_LONG_DIGITS_RE = re.compile(r"\d{%d,}" % (_MAX_DIGITS + 1))
+
+
 def _prepare_source(source: str) -> str:
     """Normalize line endings, drop control characters, a byte order mark and frontmatter."""
     text = _CONTROL_CHARS_RE.sub("", _CARRIAGE_RETURN_RE.sub("\n", source))
+    # Python refuses to read a number of more than 4,300 digits, and no
+    # diagram holds one: a longer run of digits is cut, so no parser raises.
+    text = _LONG_DIGITS_RE.sub(lambda m: m.group(0)[:_MAX_DIGITS], text)
     return _strip_frontmatter(text.strip())
 
 
@@ -254,7 +261,15 @@ class _Rendered(NamedTuple):
     graph: Graph | None = None
 
 
-def _render_canvas(
+def _render_canvas(source: str, **options) -> _Rendered:
+    """Draw *source*; a diagram nested too deep to walk draws nothing."""
+    try:
+        return _draw_canvas(source, **options)
+    except RecursionError:
+        return _Rendered(None)
+
+
+def _draw_canvas(
     source: str,
     *,
     use_ascii: bool,

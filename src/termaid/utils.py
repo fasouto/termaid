@@ -142,24 +142,35 @@ def _is_flag_letter(ch: str) -> bool:
     return 0x1F1E6 <= ord(ch) <= 0x1F1FF
 
 
+def _is_emoji(ch: str) -> bool:
+    """Whether *ch* is a pictograph, as far as joining goes: the emoji
+    blocks, and the older symbols that take an emoji form."""
+    cp = ord(ch)
+    return 0x1F000 <= cp <= 0x1FAFF or 0x2600 <= cp <= 0x27BF or 0x2B00 <= cp <= 0x2BFF or 0x2190 <= cp <= 0x21FF
+
+
 def _joins_emoji(cluster: str, ch: str) -> bool:
     """Whether *ch* is drawn as part of the emoji *cluster* holds.
 
     Current terminals draw a joined emoji as one glyph of two columns: a
     family (people joined by zero-width joiners), a skin tone after a
-    hand or a face, and the two letters of a flag. Only an emoji takes
-    part: the joiner between two Persian or Indic letters joins nothing
-    here, and each letter keeps its own cell.
+    hand or a face, and the two letters of a flag. Both sides have to be
+    emoji: a joiner between Persian, Indic or CJK letters, or before a
+    plain letter, joins nothing here, and each keeps its own cell.
     """
     if _is_flag_letter(ch):
         return len(cluster) == 1 and _is_flag_letter(cluster)
-    if not _is_wide(cluster[0]):
+    if not _is_emoji(cluster[0]):
         return False
-    return _is_skin_tone(ch) or cluster.endswith(_ZWJ)
+    return _is_skin_tone(ch) or cluster.endswith(_ZWJ) and _is_emoji(ch)
 
 
 def _cluster_width(cluster: str) -> int:
-    if _is_wide(cluster[0]) or _EMOJI_PRESENTATION in cluster or _is_flag_letter(cluster[0]) and len(cluster) > 1:
+    if _is_wide(cluster[0]) or _is_flag_letter(cluster[0]) and len(cluster) > 1:
+        return 2
+    # The emoji form of a symbol (a heart, a keycap digit) is two columns.
+    # A letter followed by a stray selector is still a letter.
+    if _EMOJI_PRESENTATION in cluster and not cluster[0].isalpha():
         return 2
     return 1
 

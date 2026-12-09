@@ -24,6 +24,10 @@
 - Flowchart: bold and italic in a Markdown label are kept when the node is used before the line that declares it
 - `--ascii`: where two lines branch or cross, the cell is `+`. It was `-`, which cut the vertical line
 - Flowchart: LR drawings with nested subgraphs no longer leave blank rows between the subgraph borders
+- `render()` no longer raises on a number of more than 4,300 digits (a block's `columns`, a `linkStyle` index, a packet bit) or on a diagram nested too deep to walk (about 1,000 levels of mindmap, treemap, block or subgraph): the first is cut to 400 digits, and the second draws nothing
+- `--json` input: a large or small number is written without an exponent, which pie and treemap did not read (`1e22` drew as 1); a tabular value of `inf`, `nan` or `1_0` is not a number; a line break in a name no longer starts a new line of the diagram; mindmap names keep their brackets; an edge between nodes named `0` and `1` is drawn
+- A joiner joins only emoji into one glyph. Two CJK letters with a joiner between them, or a plain letter after one, keep their own cells, and a letter followed by a stray variation selector is one column
+- Tree view: a branch with no name after it (`├── `) no longer raises
 - CLI: a parser's warnings are printed on stderr, as text or with `--diagnostics-format json`, and the drawing is still printed. They were recorded and never shown: a dropped packet field, a line that is not understood, a quadrant point outside 0..1
 - gitGraph: a `merge` of an unknown branch or of the current branch adds no commit and gives a warning, and the frontmatter `config: gitGraph: mainBranchName` is read
 - Quadrant: a point outside 0..1 is drawn at the edge with a warning. A negative one was dropped
