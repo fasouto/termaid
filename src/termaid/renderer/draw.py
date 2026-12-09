@@ -17,7 +17,7 @@ from ..graph.model import ArrowType, EdgeStyle, Graph, GraphNote, Node
 from ..graph.shapes import NodeShape
 from ..layout.grid import GridLayout, NodePlacement, SubgraphBounds, compute_layout
 from ..layout.notes import NOTE_GAP, note_on_right, note_size
-from ..routing.router import AttachDir, RoutedEdge, layout_and_route
+from ..routing.router import AttachDir, RoutedEdge, layout_and_route, without_repeats
 from .canvas import Canvas
 from ..utils import display_width, truncate_to_width
 from .charset import CharSet, default_charset
@@ -129,7 +129,9 @@ def layout_width(
     routing and labels only add columns. RL turns the drawing around, so
     there the box nearest the left edge ends up against the right one.
     """
-    layout = compute_layout(graph, padding_x, padding_y, gap, max_label_width, inline_labels=inline_edge_labels)
+    layout = compute_layout(
+        without_repeats(graph)[0], padding_x, padding_y, gap, max_label_width, inline_labels=inline_edge_labels,
+    )
     lefts = [p.draw_x for p in layout.placements.values()] + [b.x for b in layout.subgraph_bounds]
     if not lefts:
         return 0

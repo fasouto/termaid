@@ -5,7 +5,7 @@ and handles direction selection (preferred vs alternative paths).
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum, auto
 from bisect import bisect_left, bisect_right
 from itertools import chain
@@ -75,6 +75,46 @@ def layout_and_route(
     crowded cell gets one more grid cell, as long as that leaves fewer
     crowded routes.
     """
+    graph, kept = without_repeats(graph)
+    layout, routed = _layout_and_route(graph, padding_x, padding_y, gap, max_label_width, inline_labels)
+    for re in routed:
+        re.index = kept[re.index]
+    return layout, routed
+
+
+def without_repeats(graph: Graph) -> tuple[Graph, list[int]]:
+    """The graph with each repeat of a plain edge left out, and the index
+    each kept edge has in the full graph.
+
+    Unlabelled edges between the same two nodes that look alike draw as
+    one line, however many are written. A labelled edge keeps its own
+    line for its label, and a self-loop each its own loop.
+    """
+    seen: set[tuple] = set()
+    kept: list[int] = []
+    for i, e in enumerate(graph.edges):
+        key = (
+            e.source, e.target, e.style, e.has_arrow_start, e.has_arrow_end,
+            e.arrow_type_start, e.arrow_type_end, e.source_is_subgraph, e.target_is_subgraph,
+        )
+        if not e.label and not e.is_self_reference:
+            if key in seen:
+                continue
+            seen.add(key)
+        kept.append(i)
+    if len(kept) == len(graph.edges):
+        return graph, kept
+    return replace(graph, edges=[graph.edges[i] for i in kept]), kept
+
+
+def _layout_and_route(
+    graph: Graph,
+    padding_x: int,
+    padding_y: int,
+    gap: int,
+    max_label_width: int | None,
+    inline_labels: bool,
+) -> tuple[GridLayout, list[RoutedEdge]]:
     extra: dict[int, int] = {}
     layout = compute_layout(graph, padding_x, padding_y, gap, max_label_width, inline_labels=inline_labels)
     grow_gaps = len(graph.edges) <= _MAX_GAP_EDGES
