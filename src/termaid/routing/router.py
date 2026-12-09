@@ -17,7 +17,8 @@ from ..layout.grid import (
 from ..layout.layers import BusKey, bus_edges, joins_own_member
 from ..layout.subgraphs import grew_for_crossing, title_crossings
 from ..layout.sides import (
-    attach_sides, edge_flows, loop_lane, loop_reach, parallel_edges, parallel_offsets, self_loops,
+    attach_sides, edge_flows, loop_lane, loop_reach, loop_shares_lane, parallel_edges, parallel_offsets,
+    self_loops,
 )
 from .pathfinder import find_path, simplify_path
 
@@ -207,7 +208,7 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
     flows = edge_flows(graph)
     places = [_endpoint_places(edge, graph) for edge in graph.edges]
     lanes = _back_edge_lanes(graph, endpoints, flows, direction, {
-        (nid, side) for nid, side in layout.loop_sides.items() if (nid, side) not in layout.side_ends
+        (nid, side) for nid, side in layout.loop_sides.items() if not loop_shares_lane(layout, nid)
     })
     ends = {
         i: _end_cells(src, tgt, flows[i])
@@ -239,7 +240,7 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
     owned_loops: set[int] = set()
     for nid, side in layout.loop_sides.items():
         for edge in loops[nid]:
-            shared = (nid, side) in layout.side_ends
+            shared = loop_shares_lane(layout, nid)
             re = _route_self_edge(edge, layout.placements[nid], loops[nid], side, shared)
             re.index = index_of[id(edge)]
             routed.append(re)
