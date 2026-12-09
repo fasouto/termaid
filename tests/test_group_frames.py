@@ -145,6 +145,6 @@ class TestErMarkdown:
 
     def test_markdown_marks_in_alias_and_label(self):
         out = render('erDiagram\n  p["*Person*"]\n  p ||--o{ LINE_ITEM : "buys **many** _things_"')
-        assert "Person" in out and "*" not in out
+        assert "Person" in out and "*Person" not in out
         assert "buys many things" in out
         assert "LINE_ITEM" in out

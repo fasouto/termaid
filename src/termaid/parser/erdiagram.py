@@ -5,6 +5,7 @@ import re
 
 from ..model.erdiagram import Attribute, Entity, ERDiagram, Relationship
 from ..utils import line_breaks
+from .flowchart import _parse_markdown_label
 
 # Direction line
 _DIRECTION_RE = re.compile(r"^\s*direction\s+(TB|LR|BT|RL|TD)\s*$", re.IGNORECASE)
@@ -91,10 +92,23 @@ def _entity_name(m: re.Match[str], group: str) -> str:
     return (m.group(group) or m.group(group + "_bare")).strip()
 
 
-def _ensure_entity(diagram: ERDiagram, name: str) -> None:
-    """Add entity if not already present."""
+def _markdown(text: str) -> str:
+    """Quoted text as drawn: ``**bold**``, ``*italic*`` and ``_italic_`` lose
+    their marks; an underscore inside a word (LINE_ITEM) stays."""
+    if "*" not in text and "_" not in text:
+        return text
+    md = _parse_markdown_label('"`' + text + '`"')
+    if md is None or not any(seg.bold or seg.italic for seg in md[1]):
+        return text
+    return md[0]
+
+
+def _ensure_entity(diagram: ERDiagram, name: str, quoted: bool = False) -> None:
+    """Add entity if not already present; a quoted name is shown without
+    its Markdown marks."""
     if name not in diagram.entities:
-        diagram.entities[name] = Entity(name=name)
+        shown = _markdown(name) if quoted else name
+        diagram.entities[name] = Entity(name=name, alias=shown if shown != name else "")
 
 
 def parse_er_diagram(text: str) -> ERDiagram:
@@ -144,10 +158,14 @@ def parse_er_diagram(text: str) -> ERDiagram:
         if m:
             e1 = _entity_name(m, "e1")
             e2 = _entity_name(m, "e2")
-            label = line_breaks((m.group("label") or "").strip().strip('"'), " ")  # drawn on one row
+            label = (m.group("label") or "").strip()
+            quoted = label.startswith('"')
+            label = line_breaks(label.strip('"'), " ")  # drawn on one row
+            if quoted:
+                label = _markdown(label)
 
-            _ensure_entity(diagram, e1)
-            _ensure_entity(diagram, e2)
+            _ensure_entity(diagram, e1, m.group("e1") is not None)
+            _ensure_entity(diagram, e2, m.group("e2") is not None)
 
             diagram.relationships.append(Relationship(
                 entity1=e1,
@@ -163,8 +181,10 @@ def parse_er_diagram(text: str) -> ERDiagram:
         m = _ENTITY_RE.match(stripped)
         if m and m.group("e_bare") != "direction":
             entity_name = _entity_name(m, "e")
-            alias = (m.group("alias") or "").strip('"')
-            _ensure_entity(diagram, entity_name)
+            alias = m.group("alias") or ""
+            if alias.startswith('"'):
+                alias = _markdown(alias.strip('"'))
+            _ensure_entity(diagram, entity_name, m.group("e") is not None)
             entity = diagram.entities[entity_name]
             if alias:
                 entity.alias = alias
