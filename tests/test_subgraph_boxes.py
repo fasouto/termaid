@@ -271,3 +271,36 @@ class TestNestedSubgraphsStackApart:
         )
         assert_subgraphs(render(src), {"Left": ["Alpha", "Gamma"], "Right": ["Beta", "Delta"]})
 
+
+
+class TestNoLineAlongABorder:
+    """A line crosses a subgraph's border straight, at one cell, and never
+    runs along it: border and line would read as one stroke. A box grew
+    onto a line routed in the lane beside it, and a line was routed down
+    the lane a border is drawn in."""
+
+    @pytest.mark.parametrize("d", ["TD", "BT", "LR", "RL"])
+    def test_borders_are_crossed_not_followed(self, d):
+        src = (
+            f"flowchart {d}\n"
+            "  subgraph Left\n    a[Alpha]\n    subgraph Deep\n      c[Gamma]\n    end\n  end\n"
+            "  subgraph Right\n    d[Delta]\n    subgraph Low\n      b[Beta]\n    end\n  end\n"
+            "  a --> b\n  b --> c\n  b --> d\n"
+        )
+        out = render(src)
+        lines = out.split("\n")
+        width = max(map(len, lines))
+        lines = [line.ljust(width) for line in lines]
+        for title in ("Left", "Deep", "Right", "Low"):
+            top, bottom, left, right = subgraph_box(lines, title)
+            joined = [
+                (row, col) for row in (top, bottom) for col in range(left + 1, right)
+                if lines[row][col] not in "─┼"
+            ] + [
+                (row, col) for row in range(top + 1, bottom) for col in (left, right)
+                if lines[row][col] not in "│┼"
+            ] + [
+                (row, col) for row in (top, bottom) for col in (left, right)
+                if lines[row][col] not in "┌┐└┘"
+            ]
+            assert not joined, f"A line runs along {title!r} at {joined}:\n{out}"
