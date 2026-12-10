@@ -604,3 +604,14 @@ class TestDividersStayBetweenRegions:
                 while at >= 0:
                     assert lo < at < hi, out
                     at = row.find(label, at + 1)
+
+
+class TestNotesKeepOffLines:
+    def test_a_note_with_a_line_beside_its_state_moves_past_the_line(self):
+        out = render(
+            "stateDiagram-v2\n [*] --> S1\n S1 --> S2\n S2 --> S3\n S2 --> S4\n S2 --> C5\n state C5 {\n"
+            "  [*] --> S6\n  note left of S6 : remember this\n }\n C5 --> S4 : line one\n"
+        )
+        rows = out.split("\n")
+        at = next(i for i, r in enumerate(rows) if "remember this" in r)
+        assert not any("┼" in r for r in rows[at - 1:at + 2]), out
