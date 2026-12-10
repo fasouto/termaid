@@ -385,9 +385,9 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
         if re.index in member_edges:
             continue
         if edge.source_is_subgraph and edge.source in sg_bounds:
-            _clip_endpoint_to_box(re.draw_path, sg_bounds[edge.source], from_start=True)
+            re.start_dir = _clip_endpoint_to_box(re.draw_path, sg_bounds[edge.source], True) or re.start_dir
         if edge.target_is_subgraph and edge.target in sg_bounds:
-            _clip_endpoint_to_box(re.draw_path, sg_bounds[edge.target], from_start=False)
+            re.end_dir = _clip_endpoint_to_box(re.draw_path, sg_bounds[edge.target], False) or re.end_dir
 
     # Post-process: spread edges that share the same target endpoint so
     # arrows don't overlap on the same cell.  Start points are NOT spread
@@ -1470,15 +1470,16 @@ def _clip_endpoint_to_box(
     draw_path: list[tuple[int, int]],
     sb: SubgraphBounds,
     from_start: bool,
-) -> None:
-    """Snap one end of a draw path onto a subgraph's border rectangle.
+) -> AttachDir | None:
+    """Snap one end of a draw path onto a subgraph's border rectangle,
+    and give the side of the box it meets there.
 
     The path was routed from a member node inside the box; drop the part
     inside the box and move the terminal point to where the path crosses
     the border, so the edge visually attaches to the subgraph itself.
     """
     if len(draw_path) < 2:
-        return
+        return None
 
     pts = draw_path if from_start else draw_path[::-1]
     x0, y0 = sb.x, sb.y
@@ -1491,7 +1492,7 @@ def _clip_endpoint_to_box(
     while k < len(pts) and strictly_inside(pts[k]):
         k += 1
     if k >= len(pts):
-        return  # path never leaves the box; keep as-is
+        return None  # path never leaves the box; keep as-is
 
     if k == 0:
         # Terminal point is already on/outside the border: pull it back
@@ -1515,7 +1516,30 @@ def _clip_endpoint_to_box(
     if len(new) >= 2 and new[0] == new[1]:
         new = new[1:]
     if len(new) < 2:
-        return  # degenerate; keep the original path
+        return None  # degenerate; keep the original path
+
+    # A line that reaches the border running along it meets it square
+    # instead: where it comes in level with the box, straight on; else
+    # turning onto it from two cells out, two cells in from the corner it
+    # comes round.
+    if len(new) >= 3:
+        (cx, cy), (nx, ny), (mx, my) = new[0], new[1], new[2]
+        if cy == ny and cy in (y0, y1) and nx == mx:
+            out = -1 if cy == y0 else 1
+            step = min(2, (my - ny) * out - 1)
+            col = min(max(nx, x0 + 2), x1 - 2)
+            if col == nx:
+                new[0:2] = [(nx, cy)]
+            elif step > 0:
+                new[0:2] = [(col, cy), (col, cy + out * step), (nx, ny + out * step)]
+        elif cx == nx and cx in (x0, x1) and ny == my:
+            out = -1 if cx == x0 else 1
+            step = min(2, (mx - nx) * out - 1)
+            row = min(max(ny, y0 + 2), y1 - 2)
+            if row == ny:
+                new[0:2] = [(cx, ny)]
+            elif step > 0:
+                new[0:2] = [(cx, row), (cx + out * step, row), (nx + out * step, ny)]
 
     # If the last turn sits right next to the border, the terminal segment
     # has no room for the arrowhead/tee plus a line cell. Shift the turn
@@ -1542,9 +1566,13 @@ def _clip_endpoint_to_box(
                 new[1] = (new_x, ny)
                 new[2] = (new_x, my)
 
+    end, nxt = new[0], new[1]
     if not from_start:
         new = new[::-1]
     draw_path[:] = new
+    if end[0] == nxt[0]:
+        return AttachDir.TOP if end[1] == y0 else AttachDir.BOTTOM if end[1] == y1 else None
+    return AttachDir.LEFT if end[0] == x0 else AttachDir.RIGHT if end[0] == x1 else None
 
 
 def _compute_sg_regions(
@@ -2124,16 +2152,28 @@ def _route_edge(
     else:
         # Crowding costs can spend the step limit before either relaxed
         # search gets around the lines. A route that only keeps off boxes,
-        # with steps enough to cover the grid, rarely fails.
+        # with steps enough to cover the grid, rarely fails. A subgraph's
+        # end is routed from the cells of one of its members and cut back
+        # to the border afterwards, so that member's box and loops, which
+        # can wall the start in, are no wall to it.
+        inside = {
+            layout.grid_occupied.get((p.grid.col, p.grid.row))
+            for p, is_sg in ((src, edge.source_is_subgraph), (tgt, edge.target_is_subgraph)) if is_sg
+        }
         start_dir, end_dir = preferred
         path = find_path(
-            *start_pref, *end_pref, layout.is_free,
+            *start_pref, *end_pref, lambda c, r: layout.is_free(c, r, inside),
             max_iterations=len(layout.col_widths) * len(layout.row_heights),
         )
         if path is None:
-            # One corner. A diagonal segment is never walked to its end.
+            # One corner, or none where the ends line up. A diagonal
+            # segment is never walked to its end.
             vertical = preferred[0] in (AttachDir.TOP, AttachDir.BOTTOM)
-            path = [start_pref, (start_pref[0], end_pref[1]) if vertical else (end_pref[0], start_pref[1]), end_pref]
+            corner = (start_pref[0], end_pref[1]) if vertical else (end_pref[0], start_pref[1])
+            path = [start_pref]
+            for cell in (corner, end_pref):
+                if cell != path[-1]:
+                    path.append(cell)
 
     simplified = simplify_path(path)
 
