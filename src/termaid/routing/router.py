@@ -482,10 +482,17 @@ def _square_up(re: RoutedEdge, layout: GridLayout) -> None:
             for sb in layout.subgraph_bounds
         )
 
+    def square_at_ends(path: list[tuple[int, int]]) -> bool:
+        # Dropping a back-and-forth can leave a path that starts along its
+        # box's side instead of out of it.
+        step = lambda a, b: ((b[0] > a[0]) - (b[0] < a[0]), (b[1] > a[1]) - (b[1] < a[1]))  # noqa: E731
+        return step(path[0], path[1]) == (dx0, dy0) and step(path[-2], path[-1]) == (-dx1, -dy1)
+
     def clean(path: list[tuple[int, int]]) -> bool:
         cells = _draw_cells(path)
         return (
-            not malformed(replace(re, draw_path=path))
+            len(path) > 1 and square_at_ends(path)
+            and not malformed(replace(re, draw_path=path))
             and all(x >= 0 and y >= 0 for x, y in cells)
             and not any(x0 < x < x1 and y0 < y < y1 for x, y in cells for x0, y0, x1, y1 in boxes)
             and not any(along_border(a, b) for a, b in zip(path, path[1:]))

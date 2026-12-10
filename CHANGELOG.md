@@ -20,6 +20,11 @@
 - Flowchart: a subgraph's title is kept whole in more cases: in LR and RL charts, and where several lines enter one node
 - Flowchart: a subgraph's title no longer hides an edge that crosses its row. The title is written beside the line, and the box widens by what the title needs to stay whole. It is clipped with `…` only where a wider box would reach a neighbour, or the drawing is being fitted to a width
 - Flowchart: a BT chart's subgraph no longer keeps three blank rows at its bottom
+- Flowchart and state: an edge between a subgraph or composite state and a node inside it is always drawn. A two-way one raised an error, and one from a subgraph nested in another vanished
+- Flowchart and state: an edge that starts or ends on a composite state or a subgraph keeps its arrowhead and is drawn level and upright. Some were drawn without an arrowhead or as a slanted run of `─`; a line re-routed at the end always leaves its box square
+- State: a composite state's link to itself is a loop beside its box, no longer drawn through the states inside it
+- State: each concurrent region's own transitions and labels stay inside it, a nested composite's dividers stay inside it, and a divider moves with the drawing when a label needs more room
+- State: a note with no clear place beside its state moves along its rows past the lines before it covers one
 - Flowchart: a line crosses a subgraph's border at one cell and no longer runs along it, where the two were drawn as one stroke
 - Flowchart: two edges between the same nodes that look different (a two-way and a thick one, say) each get a lane and keep both arrowheads. One arrowhead could land on the box's corner and be lost
 - Flowchart: labelled edges that turn into the same side of a box each keep a line of their own; the one arriving farther along turns farther out, so the lines nest. Two of them could share one vertical line

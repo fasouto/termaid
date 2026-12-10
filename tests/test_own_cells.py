@@ -309,3 +309,51 @@ class TestATitleNeverHidesALine:
             assert border - bottom == 2, (direction, out)
             heights.append(border - title)
         assert heights[1] <= heights[0], heights
+
+
+REROUTED = """\
+flowchart LR
+    n0(["Start"])
+    n1[("Is it valid?")]
+    n2(("DB"))
+    n3{"A"}
+    n4[("A4")]
+    n5[("Validate input data")]
+    n6(["End"])
+    n7[["Save to database now"]]
+    n8{"Save to database now8"}
+    n9["DB9"]
+    n10{"Q"}
+    n11["End11"]
+    n12["Error"]
+    n13[["Save to database now13"]]
+    n14["Check"]
+    n0 ---|no| n1
+    n1 --> n2
+    n0 --> n3
+    n1 --> n4
+    n0 --> n5
+    n4 ==>|no1| n6
+    n6 <--> n7
+    n6 --> n8
+    n3 --> n9
+    n1 -->|valid| n10
+    n3 ==> n11
+    n3 -->|no3| n12
+    n2 ---|next step| n13
+    n11 ==> n14
+    n7 <--> n1
+    n3 --> n11
+    n8 ==> n2
+    n6 ==>|valid5| n10
+"""
+
+
+def test_a_rerouted_line_leaves_its_box_square_and_not_along_its_side():
+    """A line re-routed after routing kept the corner of the box it left
+    only if its first step went out of the box. Dropping a back-and-forth
+    once left it running along the box's bottom border instead."""
+    out = render(REROUTED, gap=1, padding_x=0, max_label_width=1).split("\n")
+    row = next(i for i, line in enumerate(out) if "││  now   ││" in line)
+    col = out[row].index("││  now   ││")
+    assert out[row + 1][col] == "└", "\n".join(out[row - 3:row + 3])
