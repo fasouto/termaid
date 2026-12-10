@@ -1300,10 +1300,14 @@ def _place_notes(graph: Graph, layout: GridLayout, routed: list[RoutedEdge]) -> 
         y = p.draw_y + (p.draw_height - h) // 2
         # Shifts that keep the note level with part of its box
         shifts = [0] + [s for d in range(1, (p.draw_height + h + 1) // 2) for s in (-d, d)]
-        spot = next((
-            (x, y + s) for avoid_edges in (True, False) for s in shifts
-            if clear(x, y + s, w, h, avoid_edges)
-        ), None)
+        spot = next(((x, y + s) for s in shifts if clear(x, y + s, w, h, True)), None)
+        if spot is None:
+            # Past the lines beside it on its rows, before covering one.
+            step = 1 if right else -1
+            far = x + step * (layout.canvas_width + w)
+            spot = next(((c, y) for c in range(x, far, step) if clear(c, y, w, h, True)), None)
+        if spot is None:
+            spot = next(((x, y + s) for s in shifts if clear(x, y + s, w, h, False)), None)
         if spot is None:
             # Past every box, note and subgraph on the note's rows
             rects = [
