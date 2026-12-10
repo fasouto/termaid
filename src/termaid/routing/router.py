@@ -644,11 +644,18 @@ def _nest_arrivals(routed: list[RoutedEdge], layout: GridLayout) -> None:
 
         def taken(cell: tuple[int, int], axis: bool | None) -> bool:
             """Whether a line running *axis* (True across, False up and
-            down, None turning) may not be drawn on the cell: a box, or
-            another line it does not cross straight over."""
+            down, None turning) may not be drawn on the cell: a box, a
+            subgraph border it does not cross straight over, or another
+            line it does not cross straight over."""
             x, y = cell
             if any(x0 <= x <= x1 for x0, x1 in boxes.get(y, ())):
                 return True
+            for sb in layout.subgraph_bounds:
+                x0, y0, x1, y1 = sb.x, sb.y, sb.x + sb.width - 1, sb.y + sb.height - 1
+                if axis is not True and x in (x0, x1) and y0 <= y <= y1:
+                    return True
+                if axis is not False and y in (y0, y1) and x0 <= x <= x1:
+                    return True
             for horizontal, lines, at, pos in ((True, runs[0], y, x), (False, runs[1], x, y)):
                 for lo, hi, re in lines.get(at, ()):
                     if id(re) in own or not lo <= pos <= hi:
