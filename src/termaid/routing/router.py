@@ -234,6 +234,8 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
     # in a subgraph should avoid routing through its box.
     sg_regions = _compute_sg_regions(layout, sg_bounds)
     walls = _title_walls(graph, layout, sg_regions)
+    corridors = _corridor_lanes(layout, sg_regions, walls, vertical)
+    borders = _border_axes(layout, corridors)
     dividers = divider_walls(layout)
     facing_homes: list[tuple[RoutedEdge, set[str]]] = []
 
@@ -302,9 +304,15 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
             j for node_id in places[i][0] | places[i][1] for j in edges_on[node_id]
             if _related(places[i], places[j])
         } - owned_loops
+        # A line may cross a border but not run along it, except in the
+        # corridor beside a home box it faces: the box grows over the line.
+        held_borders = [
+            cells for sg_id, (corridor, rest) in borders.items()
+            for cells in ((rest,) if sg_id in facing else (corridor, rest))
+        ]
         shared, crossings, blocked = _occupancy(
             [(r, r.index in related) for r in routed],
-            [ends[j] for j in order[pos + 1:] if j in ends and j not in related],
+            [ends[j] for j in order[pos + 1:] if j in ends and j not in related] + held_borders,
             cell_axes,
         )
         key = bus_of.get(i)
@@ -321,6 +329,8 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
             _prefer_cells(bus.preferred, penalty), crossings, blocked, find_crowded, lanes.get(i),
         )
         re.index = i
+        # A gap is grown for the lines in it, not for a border.
+        re.crowded -= {c for cells in held_borders for c, _ in cells}
         routed.append(re)
         facing_homes.append((re, facing))
         bus.branches.update(re.occupied_cells)
@@ -332,7 +342,7 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
     routed.sort(key=lambda re: re.index)
     _attach_to_boxes(routed, layout)
     _step_off_four_way_splits(routed, layout, vertical, bus_of)
-    _fit_boxes_to_corridors(facing_homes, layout, sg_bounds, sg_regions, direction, walls)
+    _fit_boxes_to_corridors(facing_homes, layout, sg_bounds, corridors, vertical)
     for i in member_edges:
         re = _route_member_edge(graph.edges[i], layout, sg_bounds, direction)
         if re is not None:
@@ -1434,6 +1444,60 @@ def _compute_sg_regions(
     return regions
 
 
+_Axes = list[tuple[tuple[int, int], bool]]
+
+
+def _border_axes(
+    layout: GridLayout, corridors: dict[str, set[tuple[int, int]]],
+) -> dict[str, tuple[_Axes, _Axes]]:
+    """The grid cells a subgraph's border is drawn through the middle of,
+    each with the way the border runs there (True on the top or bottom
+    side, False on the left or right), by subgraph: the cells in its
+    *corridors*, then the rest.
+
+    A line run along such a cell is drawn on the border and reads as part
+    of it; it may only cross it. A run on a top or bottom border is moved
+    to another row of its grid row after routing, so those cells are only
+    held where the grid row has no other row to move to.
+    """
+    if not layout.subgraph_bounds:
+        return {}
+    far_x = max(sb.x + sb.width for sb in layout.subgraph_bounds)
+    far_y = max(sb.y + sb.height for sb in layout.subgraph_bounds)
+    cols = _centres(layout.col_widths, layout.offset_x, far_x)
+    rows = _centres(layout.row_heights, layout.offset_y, far_y)
+    boxes = [(sb.x, sb.x + sb.width - 1, {sb.y, sb.title_row, sb.y + sb.height - 1}) for sb in layout.subgraph_bounds]
+    borders = {}
+    for sb in layout.subgraph_bounds:
+        x0, x1, y0, y1 = sb.x, sb.x + sb.width - 1, sb.y, sb.y + sb.height - 1
+        corridor = corridors.get(sb.subgraph.id, set())
+        cells = [((c, r), False) for x, c, _ in cols if x in (x0, x1) for y, r, _ in rows if y0 <= y <= y1]
+        cells += [
+            ((c, r), True)
+            for y, r, lines in rows if y in (y0, y1)
+            for x, c, _ in cols if x0 < x < x1
+            and lines <= {line for b0, b1, header in boxes if b0 <= x <= b1 for line in header}
+        ]
+        borders[sb.subgraph.id] = (
+            [cell for cell in cells if not cell[1] and cell[0] in corridor],
+            [cell for cell in cells if cell[1] or cell[0] not in corridor],
+        )
+    return borders
+
+
+def _centres(sizes: dict[int, int], offset: int, far: int) -> list[tuple[int, int, set[int]]]:
+    """The drawn middle of each grid line before *far*, with its index and
+    the drawn lines it spans."""
+    out = []
+    start, i = offset, 0
+    while start < far:
+        size = sizes.get(i, 1)
+        out.append((start + size // 2, i, set(range(start, start + size))))
+        start += size
+        i += 1
+    return out
+
+
 def _title_walls(
     graph: Graph, layout: GridLayout, sg_regions: dict[str, tuple[int, int, int, int]],
 ) -> dict[str, tuple[set[str], set[tuple[int, int]]]]:
@@ -1588,39 +1652,21 @@ def _fit_boxes_to_corridors(
     facing_homes: list[tuple[RoutedEdge, set[str]]],
     layout: GridLayout,
     sg_bounds: dict[str, SubgraphBounds],
-    sg_regions: dict[str, tuple[int, int, int, int]],
-    direction: Direction,
-    walls: dict[str, tuple[set[str], set[tuple[int, int]]]],
+    corridors: dict[str, set[tuple[int, int]]],
+    vertical: bool,
 ) -> None:
-    """Widen a subgraph box over the gap column beside its nodes when one
-    of its edges runs there.
+    """Widen a subgraph box over a corridor beside its nodes when one of its
+    edges runs there.
 
-    Boxes hug their nodes, but the gap column next to the outermost nodes
-    is the only corridor an edge has for going around them, and its center
-    lies past the border padding. In TD and BT a box grown for a title
-    covers that column, and the corridor is the one past it.
+    Boxes hug their nodes, but the gap lane next to the outermost nodes is
+    the only corridor an edge has for going around them, and its center
+    lies past the border padding.
     """
-    vertical = direction.is_vertical
+    runs = _flow_runs([re.draw_path for re, _ in facing_homes], vertical)
+    step = (0, 1) if vertical else (1, 0)
     for re, facing in facing_homes:
         for sg_id in facing:
-            c0, c1, r0, r1 = sg_regions[sg_id]
-            f0, f1, x0, x1 = (r0, r1, c0, c1) if vertical else (c0, c1, r0, r1)
-            far = x1 + 1
-            if vertical and sg_id in walls:
-                inside, cells = walls[sg_id]
-                last = max(c for c, _ in cells) + 1
-                # Up to a column a node outside the box takes.
-                while far < last and all(
-                    layout.grid_occupied[cell] in inside
-                    for cell in ((far + 1, r) for r in range(f0, f1 + 1)) if cell in layout.grid_occupied
-                ):
-                    far += 1
-            step = (0, 1) if vertical else (1, 0)
-            beside = {
-                (c, r) for c, r in re.occupied_cells
-                if f0 <= (r if vertical else c) <= f1
-                and ((c if vertical else r) == x0 - 1 or x1 + 1 <= (c if vertical else r) <= far)
-            }
+            beside = re.occupied_cells & corridors[sg_id]
             # Only a run along the side counts; a single cell is the edge
             # crossing the corridor on its way into or out of the box.
             corridor = [
@@ -1630,7 +1676,7 @@ def _fit_boxes_to_corridors(
                 or (c - step[0], r - step[1]) in beside
             ]
             if corridor:
-                _grow_box(sg_bounds[sg_id], corridor, layout, vertical)
+                _grow_box(sg_bounds[sg_id], corridor, layout, vertical, runs)
 
     # Parents come after their children in subgraph_bounds.
     for sb in layout.subgraph_bounds:
@@ -1638,7 +1684,53 @@ def _fit_boxes_to_corridors(
             cb = sg_bounds.get(child.id)
             if cb:
                 corners = [(cb.x, cb.y), (cb.x + cb.width - 1, cb.y + cb.height - 1)]
-                _grow_box(sb, corners, layout, vertical)
+                _grow_box(sb, corners, layout, vertical, runs)
+
+
+def _corridor_lanes(
+    layout: GridLayout,
+    sg_regions: dict[str, tuple[int, int, int, int]],
+    walls: dict[str, tuple[set[str], set[tuple[int, int]]]],
+    vertical: bool,
+) -> dict[str, set[tuple[int, int]]]:
+    """The cells beside each subgraph's nodes that its box grows over when
+    one of its edges runs along them, by subgraph.
+
+    They are the gap lane along the flow on each side of the nodes, beside
+    the nodes' layers. In TD and BT a box grown for a title covers that
+    lane, and the corridor is the one past it, up to a lane a node outside
+    the box takes.
+    """
+    corridors: dict[str, set[tuple[int, int]]] = {}
+    for sg_id, (c0, c1, r0, r1) in sg_regions.items():
+        f0, f1, x0, x1 = (r0, r1, c0, c1) if vertical else (c0, c1, r0, r1)
+        far = x1 + 1
+        if vertical and sg_id in walls:
+            inside, cells = walls[sg_id]
+            last = max(c for c, _ in cells) + 1
+            while far < last and all(
+                layout.grid_occupied[cell] in inside
+                for cell in ((far + 1, r) for r in range(f0, f1 + 1)) if cell in layout.grid_occupied
+            ):
+                far += 1
+        corridors[sg_id] = {
+            (lane, f) if vertical else (f, lane)
+            for lane in (x0 - 1, *range(x1 + 1, far + 1)) for f in range(f0, f1 + 1)
+        }
+    return corridors
+
+
+def _flow_runs(paths: list[list[tuple[int, int]]], vertical: bool) -> list[tuple[int, int, int]]:
+    """Each segment of the paths that runs along the flow, as (across, low,
+    high): its place across the flow and the span it covers along it."""
+    runs = []
+    for path in paths:
+        for (x0, y0), (x1, y1) in zip(path, path[1:]):
+            if vertical and x0 == x1 and y0 != y1:
+                runs.append((x0, min(y0, y1), max(y0, y1)))
+            elif not vertical and y0 == y1 and x0 != x1:
+                runs.append((y0, min(x0, x1), max(x0, x1)))
+    return runs
 
 
 def _grow_box(
@@ -1646,18 +1738,43 @@ def _grow_box(
     points: list[tuple[int, int]],
     layout: GridLayout,
     vertical: bool,
+    runs: list[tuple[int, int, int]],
 ) -> None:
-    """Grow the box across the flow axis to keep SG_BORDER_PAD around points."""
+    """Grow the box across the flow axis to keep SG_BORDER_PAD around points.
+
+    A side that would land on a line running beside the box keeps one
+    column less from the points, or else goes past the line, so the line
+    is never drawn along the border.
+    """
     if vertical:
-        lo = min(sb.x, min(x for x, _ in points) - SG_BORDER_PAD)
-        hi = max(sb.x + sb.width - 1, max(x for x, _ in points) + SG_BORDER_PAD)
+        start, end, f0, f1 = sb.x, sb.x + sb.width - 1, sb.y, sb.y + sb.height - 1
+        coords = [x for x, _ in points]
+    else:
+        start, end, f0, f1 = sb.y, sb.y + sb.height - 1, sb.x, sb.x + sb.width - 1
+        coords = [y for _, y in points]
+    lo, hi = min(coords) - SG_BORDER_PAD, max(coords) + SG_BORDER_PAD
+    along = {a for a, low, high in runs if min(high, f1) - max(low, f0) >= 1}
+    lo = _off_runs(lo, 1, min(coords), along) if lo < start else start
+    hi = _off_runs(hi, -1, max(coords), along) if hi > end else end
+    if vertical:
         sb.x, sb.width = lo, hi - lo + 1
         layout.canvas_width = max(layout.canvas_width, hi + 1)
     else:
-        lo = min(sb.y, min(y for _, y in points) - SG_BORDER_PAD)
-        hi = max(sb.y + sb.height - 1, max(y for _, y in points) + SG_BORDER_PAD)
         sb.y, sb.height = lo, hi - lo + 1
         layout.canvas_height = max(layout.canvas_height, hi + 1)
+
+
+def _off_runs(at: int, inward: int, point: int, along: set[int]) -> int:
+    """*at*, or the nearest place for a side that is off every run in
+    *along*: one step toward *point* while it stays clear of it, else
+    outward."""
+    if at not in along:
+        return at
+    if at + inward != point and at + inward not in along:
+        return at + inward
+    while at in along:
+        at -= inward
+    return at
 
 
 def _get_attach_point(
