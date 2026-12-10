@@ -589,3 +589,18 @@ class TestDividersStayBetweenRegions:
             "   S8 --> S7 : pay\n   --\n   [*] --> S22\n   S22 --> S23\n  }\n }\n S1 --> S1\n"
         )
         assert len(_divider_columns(out)) == 1, out
+
+    def test_each_regions_lines_and_labels_stay_inside_it(self):
+        out = render(
+            "stateDiagram-v2\n state Active {\n  [*] --> NumOff\n  NumOff --> NumOn : EvNumLockPressed\n"
+            "  NumOn --> NumOff : EvNumLockPressed\n  --\n  [*] --> CapsOff\n  CapsOff --> CapsOn : EvCapsLockPressed\n"
+            "  CapsOn --> CapsOff : EvCapsLockPressed\n  --\n  [*] --> ScrollOff\n"
+            "  ScrollOff --> ScrollOn : EvScrollLockPressed\n  ScrollOn --> ScrollOff : EvScrollLockPressed\n }\n"
+        )
+        first, second = _divider_columns(out)
+        for row in out.split("\n"):
+            for label, lo, hi in (("EvNumLock", 0, first), ("EvCapsLock", first, second), ("EvScrollLock", second, len(row))):
+                at = row.find(label)
+                while at >= 0:
+                    assert lo < at < hi, out
+                    at = row.find(label, at + 1)
