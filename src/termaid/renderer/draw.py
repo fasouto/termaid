@@ -163,6 +163,7 @@ def _widen(
             elif sb.x + sb.width > x:
                 sb.width += k
                 sb.content_width += k
+            sb.dividers = [(upright, at + k if upright and at >= x else at) for upright, at in sb.dividers]
         for note in notes:
             if note.x >= x:
                 note.x += k
