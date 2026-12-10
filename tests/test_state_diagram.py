@@ -546,3 +546,13 @@ class TestTransitionsOnCompositeStates:
             )
             assert "──S3──" not in out and "retry" in out, out
             assert _arrowheads(out) == 4, out
+
+    def test_a_transition_back_to_a_state_its_loops_wall_in_is_drawn_whole(self):
+        out = render(
+            "stateDiagram-v2\n S12 --> S12 : check\n S12 --> S12\n state C13 {\n"
+            "  state \"Pending payment23\" as S23\n }\n S12 --> C13 : error\n C13 --> S12 : back\n"
+            " S12 --> S12 : submit\n"
+        )
+        assert _arrowheads(out) == 5 and "back" in out, out
+        title = next(r for r in out.split("\n") if "C13" in r)
+        assert "─" not in title.replace("C13", "").strip(" │"), out
