@@ -264,3 +264,17 @@ class TestNestedSubgraphGapsInLR:
         inner_bottom = next(i for i, r in enumerate(rows) if "└─────────┘" in r)
         c_top = next(i for i, r in enumerate(rows) if i > inner_bottom and "┌─────┐" in r)
         assert c_top - inner_bottom <= 3, "\n".join(rows)
+
+
+class TestArrivalsOnASubgraph:
+    def test_a_line_into_a_subgraph_meets_its_border_square_in_bt(self):
+        out = render(
+            "flowchart BT\nsubgraph be [Backend]\napi\nend\nclient <--> lb\nlb ==> api\nlb -.-> cache\nclient --> be"
+        )
+        rows = out.split("\n")
+        bottom = next(i for i, r in enumerate(rows) if r.startswith(" └"))
+        # The line from client arrives under the box, not along its border
+        # to a corner.
+        right = rows[bottom].find("┘")
+        assert right > 0, out
+        assert "▲" in rows[bottom + 1][:right], out

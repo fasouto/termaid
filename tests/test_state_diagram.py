@@ -512,3 +512,28 @@ class TestConcurrentRegions:
         col = rows[top].index("┬")
         down = "".join(r[col] if col < len(r) else " " for r in rows[top:])
         assert re.fullmatch(r"┬┆+┼┆+┴.*", down, re.DOTALL), out
+
+
+def _arrowheads(out: str) -> int:
+    return sum(out.count(c) for c in "▲▼◄►")
+
+
+class TestTransitionsOnCompositeStates:
+    """A transition to or from a composite state meets its border square,
+    with its arrowhead, whatever its inner states' loops take."""
+
+    def test_a_transition_out_of_a_composite_whose_state_loops_keeps_its_arrowhead(self):
+        out = render(
+            "stateDiagram-v2\n state Active {\n  Loading --> Ready : loaded\n  Ready --> Loading : refresh\n"
+            "  Ready --> Ready : tick\n }\n Active --> Error : crash\n"
+        )
+        assert _arrowheads(out) == 4, out
+
+    def test_a_transition_back_from_a_composite_whose_state_loops_is_square(self):
+        out = render(
+            "stateDiagram-v2\n state \"Shipped1\" as S1\n S1 --> S2\n state C3 {\n  S6 --> S6\n }\n"
+            " S2 --> C3\n C3 --> S2\n"
+        )
+        assert _arrowheads(out) == 4, out
+        title = next(r for r in out.split("\n") if "C3" in r)
+        assert "─" not in title.replace("C3", "").strip(" │"), out
