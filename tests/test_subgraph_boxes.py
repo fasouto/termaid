@@ -273,11 +273,33 @@ class TestNestedSubgraphsStackApart:
 
 
 
+def assert_no_line_along(out: str, titles: list[str]) -> None:
+    """Every line that meets the border of a box titled in *titles* crosses
+    it straight, so the border shows only its own lines and ``┼``."""
+    lines = out.split("\n")
+    width = max(map(len, lines))
+    lines = [line.ljust(width) for line in lines]
+    for title in titles:
+        top, bottom, left, right = subgraph_box(lines, title)
+        joined = [
+            (row, col) for row in (top, bottom) for col in range(left + 1, right)
+            if lines[row][col] not in "─┼"
+        ] + [
+            (row, col) for row in range(top + 1, bottom) for col in (left, right)
+            if lines[row][col] not in "│┼"
+        ] + [
+            (row, col) for row in (top, bottom) for col in (left, right)
+            if lines[row][col] not in "┌┐└┘"
+        ]
+        assert not joined, f"A line runs along {title!r} at {joined}:\n{out}"
+
+
 class TestNoLineAlongABorder:
     """A line crosses a subgraph's border straight, at one cell, and never
     runs along it: border and line would read as one stroke. A box grew
-    onto a line routed in the lane beside it, and a line was routed down
-    the lane a border is drawn in."""
+    onto a line routed in the lane beside it, a line was routed down the
+    lane a border is drawn in, and an arrival's last turn was moved onto a
+    border."""
 
     @pytest.mark.parametrize("d", ["TD", "BT", "LR", "RL"])
     def test_borders_are_crossed_not_followed(self, d):
@@ -287,20 +309,11 @@ class TestNoLineAlongABorder:
             "  subgraph Right\n    d[Delta]\n    subgraph Low\n      b[Beta]\n    end\n  end\n"
             "  a --> b\n  b --> c\n  b --> d\n"
         )
-        out = render(src)
-        lines = out.split("\n")
-        width = max(map(len, lines))
-        lines = [line.ljust(width) for line in lines]
-        for title in ("Left", "Deep", "Right", "Low"):
-            top, bottom, left, right = subgraph_box(lines, title)
-            joined = [
-                (row, col) for row in (top, bottom) for col in range(left + 1, right)
-                if lines[row][col] not in "─┼"
-            ] + [
-                (row, col) for row in range(top + 1, bottom) for col in (left, right)
-                if lines[row][col] not in "│┼"
-            ] + [
-                (row, col) for row in (top, bottom) for col in (left, right)
-                if lines[row][col] not in "┌┐└┘"
-            ]
-            assert not joined, f"A line runs along {title!r} at {joined}:\n{out}"
+        assert_no_line_along(render(src), ["Left", "Deep", "Right", "Low"])
+
+    def test_arrivals_into_a_box_turn_off_its_border(self):
+        src = (
+            "flowchart BT\n  n0 --> n2\n  n0 --> n4\n  n3 --> n9\n  n6 --> n2\n  n9 --> n2\n  n8 --> n3\n"
+            "  subgraph S0 [Group title]\n    n2\n  end\n"
+        )
+        assert_no_line_along(render(src), ["Group title"])
