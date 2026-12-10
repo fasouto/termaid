@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from ..graph.model import Direction, Graph, Subgraph
 from ..utils import display_width
-from .sides import loop_depth, loop_reach, self_loops
+from .sides import loop_depth, loop_reach, self_loops, subgraph_loops
 from .grid import (
     SG_BORDER_PAD,
     SG_GAP_PER_LEVEL,
@@ -144,6 +144,7 @@ def expand_gaps_for_subgraphs(
 
     node_chains = {nid: _get_chain(nid) for nid in graph.node_order}
     loops = self_loops(graph)
+    box_loops = subgraph_loops(graph)
 
     is_vertical = direction in (Direction.TB, Direction.TD)
 
@@ -214,6 +215,11 @@ def expand_gaps_for_subgraphs(
         chains2 = frozenset().union(*(node_chains[nid] for nid in cross_groups[pos2]))
         closing, opening = len(chains1 - chains2), len(chains2 - chains1)
         if closing or opening:
+            # Past the loops of the boxes that close here.
+            box_reach = max(
+                (loop_reach(e) if is_vertical else 3 for sg_id in chains1 - chains2 for e in box_loops.get(sg_id, ())),
+                default=0,
+            )
             if is_vertical:
                 extra = 8
             else:
@@ -221,10 +227,10 @@ def expand_gaps_for_subgraphs(
                 # one its title rows too; and a blank row between.
                 extra = 3 * closing + 5 * opening + 1 - bool(closing and opening)
             # Past any loops beside the nodes before it.
-            extra += max(
-                (loop_reach(e) if is_vertical else 3 for nid in cross_groups[pos1] for e in loops.get(nid, ())),
-                default=0,
-            )
+            extra += max([
+                box_reach,
+                *(loop_reach(e) if is_vertical else 3 for nid in cross_groups[pos1] for e in loops.get(nid, ())),
+            ])
             gap_start = pos1 + 2
             gap_end = pos2 - 2
             for gap in range(gap_start, gap_end + 1):
@@ -247,6 +253,8 @@ def compute_subgraph_bounds(
     """
     title_caps = title_caps or {}
     loops = self_loops(graph)
+    box_loops = subgraph_loops(graph)
+    vertical = graph.direction.is_vertical
     crossings = layout.title_cuts
 
     def _compute(sg: Subgraph) -> SubgraphBounds | None:
@@ -285,6 +293,12 @@ def compute_subgraph_bounds(
             min_y = min(min_y, cb.y)
             max_x = max(max_x, cb.x + cb.width)
             max_y = max(max_y, cb.y + cb.height)
+            # A nested box's loops run out beside it, inside this one.
+            for e in box_loops.get(cb.subgraph.id, ()):
+                if vertical:
+                    max_x = max(max_x, cb.x + cb.width + loop_reach(e))
+                else:
+                    max_y = max(max_y, cb.y + cb.height + 2)
 
         if min_x == float("inf"):
             return None

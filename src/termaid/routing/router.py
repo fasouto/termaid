@@ -18,7 +18,7 @@ from ..layout.layers import BusKey, bus_edges, joins_own_member
 from ..layout.subgraphs import crossed_dividers, divider_walls, drawn_title_cuts, grew_for_crossing, lanes_past_boxes
 from ..layout.sides import (
     attach_sides, edge_flows, loop_lane, loop_reach, loop_shares_lane, parallel_edges, parallel_offsets,
-    self_loops,
+    self_loops, subgraph_loops,
 )
 from .pathfinder import find_path, simplify_path
 
@@ -310,6 +310,16 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
             loop_edges.add(re.index)
             if not shared:
                 owned_loops.add(re.index)
+
+    # A subgraph's loops run out from its border, beside its box.
+    box_loops = subgraph_loops(graph)
+    for sg_id, edges in box_loops.items():
+        if sg_id in sg_bounds:
+            for edge in edges:
+                re = _route_subgraph_loop(edge, sg_bounds[sg_id], edges, direction)
+                re.index = index_of[id(edge)]
+                routed.append(re)
+                loop_edges.add(re.index)
 
     member_edges: list[int] = []
     order = _routing_order(graph, layout, buses)
@@ -2193,6 +2203,28 @@ def _route_edge(
         occupied_cells=occupied,
         crowded=crowded,
     )
+
+
+def _route_subgraph_loop(
+    edge: Edge, sb: SubgraphBounds, box_loops: list[Edge], direction: Direction,
+) -> RoutedEdge:
+    """A subgraph's own loop, out from its border and back beside its box:
+    from its right border, the loops a row apart down it, in TD and BT;
+    from its bottom border, side by side along it, in LR and RL."""
+    k = next(k for k, e in enumerate(box_loops) if e is edge)
+    if direction.is_vertical:
+        x = sb.x + sb.width - 1
+        y = (sb.y + 1 if sb.title_below else sb.title_row + 1) + 2 * k
+        far = x + loop_reach(edge)
+        draw_path = [(x, y), (far, y), (far, y + 1), (x, y + 1)]
+        side = AttachDir.RIGHT
+    else:
+        x = sb.x + 2 + sum(loop_reach(e) + 1 for e in box_loops[:k])
+        y = sb.y + sb.height - 1
+        right = x + loop_reach(edge)
+        draw_path = [(x, y), (x, y + 2), (right, y + 2), (right, y)]
+        side = AttachDir.BOTTOM
+    return RoutedEdge(edge=edge, draw_path=draw_path, start_dir=side, end_dir=side, label=edge.label)
 
 
 def _route_self_edge(
