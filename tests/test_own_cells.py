@@ -222,6 +222,21 @@ class TestParallelLabelledEdges:
                     assert "►" in row, out
 
 
+class TestUnlikeEdgesBetweenOnePair:
+    """A two-way edge and a thick one between the same two nodes, in a
+    narrow gap: the arrival moved to a row of its own and its start ran
+    along its source's border, so the arrowhead back into the source was
+    drawn over by the box corner; and a gap one cell across held only one
+    of the two-way line's arrowheads."""
+
+    @pytest.mark.parametrize("d", ["LR", "RL", "TD", "BT"])
+    @pytest.mark.parametrize("options", [{"gap": 2}, {"gap": 1}])
+    def test_every_arrowhead_is_drawn(self, d, options):
+        out = render(f"flowchart {d}\n    a[Start] <--> b[Done]\n    a ==> b", **options)
+        assert arrowheads_into(out, "Start") == 1, out
+        assert arrowheads_into(out, "Done") == 2, out
+
+
 def title_row_cuts(out: str, title: str) -> list[str]:
     """What the title row holds under each column where an edge crosses the
     top border of the box whose title starts with *title*."""
