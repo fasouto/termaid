@@ -78,6 +78,29 @@ def crossed_dividers(layout: GridLayout, lines: list[tuple[str, str, set[tuple[i
     return False
 
 
+def drawn_on_dividers(layout: GridLayout, lines: list[tuple[str, str, list[tuple[int, int]]]]) -> bool:
+    """Whether a line, given by its ends and drawn path, crosses or runs on
+    a divider as drawn, between two regions it does not join."""
+    boxes = {sb.subgraph.id: sb for sb in layout.subgraph_bounds}
+    seen: dict[str, int] = {}
+    for d in layout.dividers:
+        sb = boxes.get(d.subgraph_id)
+        k = seen[d.subgraph_id] = seen.get(d.subgraph_id, -1) + 1
+        if sb is None or k >= len(sb.dividers):
+            continue
+        upright, at = sb.dividers[k]
+        for source, target, path in lines:
+            ends = {source, target}
+            if ends & d.before and ends & d.after:
+                continue
+            for (x0, y0), (x1, y1) in zip(path, path[1:]):
+                if upright and min(x0, x1) <= at <= max(x0, x1) and sb.y < max(y0, y1) and min(y0, y1) < sb.y + sb.height - 1:
+                    return True
+                if not upright and min(y0, y1) <= at <= max(y0, y1) and sb.x < max(x0, x1) and min(x0, x1) < sb.x + sb.width - 1:
+                    return True
+    return False
+
+
 def _move_past(graph: Graph, layout: GridLayout, sg_id: str, after: set[str], least: int) -> None:
     """Move the nodes of *after* across the flow so none sits before
     *least*, as far in each layer, and the nodes past the subgraph and

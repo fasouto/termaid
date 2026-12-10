@@ -16,7 +16,9 @@ from ..layout.grid import (
     SG_BORDER_PAD, AttachDir, GridLayout, NodePlacement, SubgraphBounds, compute_layout,
 )
 from ..layout.layers import BusKey, bus_edges, joins_own_member
-from ..layout.subgraphs import crossed_dividers, divider_walls, drawn_title_cuts, grew_for_crossing, lanes_past_boxes
+from ..layout.subgraphs import (
+    crossed_dividers, divider_walls, drawn_on_dividers, drawn_title_cuts, grew_for_crossing, lanes_past_boxes,
+)
 from ..layout.sides import (
     attach_sides, edge_flows, loop_lane, loop_reach, loop_shares_lane, parallel_edges, parallel_offsets,
     self_loops, subgraph_loops,
@@ -169,6 +171,15 @@ def _layout_and_route(
         layout = compute_layout(
             graph, padding_x, padding_y, gap, max_label_width, extra, lanes,
             inline_labels=inline_labels, title_cuts=cuts, regions_apart=apart,
+        )
+        routed = route_edges(graph, layout)
+    # The passes above each fix what they look for and check no more. A
+    # line a later pass put back on a divider gets the divider a lane of
+    # its own once more, as a last round.
+    if not apart and drawn_on_dividers(layout, [(re.edge.source, re.edge.target, re.draw_path) for re in routed]):
+        layout = compute_layout(
+            graph, padding_x, padding_y, gap, max_label_width, extra, lanes,
+            inline_labels=inline_labels, title_cuts=cuts, regions_apart=True,
         )
         routed = route_edges(graph, layout)
     return layout, routed
@@ -447,9 +458,10 @@ def malformed(re: RoutedEdge) -> bool:
 def _square_up(re: RoutedEdge, layout: GridLayout) -> None:
     """Route a line whose path is malformed plainly again: out of each end
     square to its side for two cells, and between those with one corner,
-    on whichever side keeps the ends whole and crosses no box. A line too
-    short at an end keeps its path where every plain one crosses a box; a
-    line with a slanted segment, which cannot be drawn, takes one anyway."""
+    on whichever side keeps the ends whole, crosses no box and runs along
+    no subgraph's border. A line too short at an end keeps its path where
+    no plain one is clean; a line with a slanted segment, which cannot be
+    drawn, takes one anyway."""
     if not malformed(re) or re.edge.is_self_reference:
         return
     start, end = re.draw_path[0], re.draw_path[-1]
@@ -461,10 +473,22 @@ def _square_up(re: RoutedEdge, layout: GridLayout) -> None:
         for p in layout.placements.values()
     ]
 
+    def along_border(a: tuple[int, int], b: tuple[int, int]) -> bool:
+        return any(
+            (a[1] == b[1] and a[1] in (sb.y, sb.y + sb.height - 1)
+             and max(min(a[0], b[0]), sb.x) < min(max(a[0], b[0]), sb.x + sb.width - 1))
+            or (a[0] == b[0] and a[0] in (sb.x, sb.x + sb.width - 1)
+                and max(min(a[1], b[1]), sb.y) < min(max(a[1], b[1]), sb.y + sb.height - 1))
+            for sb in layout.subgraph_bounds
+        )
+
     def clean(path: list[tuple[int, int]]) -> bool:
         cells = _draw_cells(path)
-        return not malformed(replace(re, draw_path=path)) and all(x >= 0 and y >= 0 for x, y in cells) and not any(
-            x0 < x < x1 and y0 < y < y1 for x, y in cells for x0, y0, x1, y1 in boxes
+        return (
+            not malformed(replace(re, draw_path=path))
+            and all(x >= 0 and y >= 0 for x, y in cells)
+            and not any(x0 < x < x1 and y0 < y < y1 for x, y in cells for x0, y0, x1, y1 in boxes)
+            and not any(along_border(a, b) for a, b in zip(path, path[1:]))
         )
 
     slanted = any((a[0] == b[0]) == (a[1] == b[1]) for a, b in zip(re.draw_path, re.draw_path[1:]))
