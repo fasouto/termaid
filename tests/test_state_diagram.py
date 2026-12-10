@@ -12,6 +12,7 @@ from termaid import parse, render
 from termaid.parser.statediagram import parse_state_diagram
 from termaid.graph.model import Direction, EdgeStyle
 from termaid.graph.shapes import NodeShape
+from termaid.utils import display_width
 
 
 # ── Parser tests ──────────────────────────────────────────────────────────────
@@ -459,8 +460,8 @@ def test_a_note_with_nothing_beside_it_does_not_widen_other_rows():
 
 def _divider_columns(out: str) -> list[int]:
     """Columns where a dashed line runs from a top border tee to a bottom
-    border tee, unbroken."""
-    rows = out.split("\n")
+    border tee, unbroken. A wide character takes two columns."""
+    rows = ["".join(ch + " " * (display_width(ch) - 1) for ch in row) for row in out.split("\n")]
     found = []
     for top, row in enumerate(rows):
         for col, ch in enumerate(row):
@@ -556,3 +557,13 @@ class TestTransitionsOnCompositeStates:
         assert _arrowheads(out) == 5 and "back" in out, out
         title = next(r for r in out.split("\n") if "C13" in r)
         assert "─" not in title.replace("C13", "").strip(" │"), out
+
+
+class TestDividersStayBetweenRegions:
+    def test_a_divider_moves_with_the_columns_added_for_a_label(self):
+        out = render(
+            "stateDiagram-v2\n state C2 {\n  state C4 {\n   state C9 {\n    S11 --> S12\n"
+            "    S12 --> S11 : 支付失败9\n    S13 --> S14 : timeout11\n    S13 --> S14\n   }\n  }\n"
+            "  S3 --> C4 : 确认13\n  --\n  [*] --> S15 : yes14\n }\n"
+        )
+        assert len(_divider_columns(out)) == 1, out
