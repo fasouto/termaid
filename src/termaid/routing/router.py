@@ -349,8 +349,8 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
             if edge.source not in inside and edge.target not in inside:
                 blocked = blocked | cells
         for before, after, cells in dividers:
-            ends = {edge.source, edge.target}
-            if not (ends & before and ends & after):
+            nodes = {edge.source, edge.target}
+            if not (nodes & before and nodes & after):
                 blocked = blocked | cells
         re = _route_edge(
             edge, src, tgt, layout, flows[i], (shared - bus.branches) | forbidden,
