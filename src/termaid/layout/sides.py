@@ -30,6 +30,15 @@ def self_loops(graph: Graph) -> dict[str, list[Edge]]:
     return loops
 
 
+def subgraph_loops(graph: Graph) -> dict[str, list[Edge]]:
+    """The drawn loops of each subgraph (``S --> S``), in the order written."""
+    loops: dict[str, list[Edge]] = {}
+    for edge in graph.edges:
+        if edge.is_self_reference and edge.source_is_subgraph and edge.style is not EdgeStyle.INVISIBLE:
+            loops.setdefault(edge.source, []).append(edge)
+    return loops
+
+
 def loop_reach(edge: Edge) -> int:
     """How far a self-loop runs out from its box before it turns back: one
     line cell, or room for its label written into the run with a line cell

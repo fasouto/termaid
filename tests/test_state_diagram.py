@@ -12,6 +12,7 @@ from termaid import parse, render
 from termaid.parser.statediagram import parse_state_diagram
 from termaid.graph.model import Direction, EdgeStyle
 from termaid.graph.shapes import NodeShape
+from termaid.utils import display_width
 
 
 # ── Parser tests ──────────────────────────────────────────────────────────────
@@ -459,8 +460,8 @@ def test_a_note_with_nothing_beside_it_does_not_widen_other_rows():
 
 def _divider_columns(out: str) -> list[int]:
     """Columns where a dashed line runs from a top border tee to a bottom
-    border tee, unbroken."""
-    rows = out.split("\n")
+    border tee, unbroken. A wide character takes two columns."""
+    rows = ["".join(ch + " " * (display_width(ch) - 1) for ch in row) for row in out.split("\n")]
     found = []
     for top, row in enumerate(rows):
         for col, ch in enumerate(row):
@@ -512,3 +513,105 @@ class TestConcurrentRegions:
         col = rows[top].index("┬")
         down = "".join(r[col] if col < len(r) else " " for r in rows[top:])
         assert re.fullmatch(r"┬┆+┼┆+┴.*", down, re.DOTALL), out
+
+
+def _arrowheads(out: str) -> int:
+    return sum(out.count(c) for c in "▲▼◄►")
+
+
+class TestTransitionsOnCompositeStates:
+    """A transition to or from a composite state meets its border square,
+    with its arrowhead, whatever its inner states' loops take."""
+
+    def test_a_transition_out_of_a_composite_whose_state_loops_keeps_its_arrowhead(self):
+        out = render(
+            "stateDiagram-v2\n state Active {\n  Loading --> Ready : loaded\n  Ready --> Loading : refresh\n"
+            "  Ready --> Ready : tick\n }\n Active --> Error : crash\n"
+        )
+        assert _arrowheads(out) == 4, out
+
+    def test_a_transition_back_from_a_composite_whose_state_loops_is_square(self):
+        out = render(
+            "stateDiagram-v2\n state \"Shipped1\" as S1\n S1 --> S2\n state C3 {\n  S6 --> S6\n }\n"
+            " S2 --> C3\n C3 --> S2\n"
+        )
+        assert _arrowheads(out) == 4, out
+        title = next(r for r in out.split("\n") if "C3" in r)
+        assert "─" not in title.replace("C3", "").strip(" │"), out
+
+    def test_a_composite_loops_beside_its_box_not_through_its_states(self):
+        for direction in ("", " direction LR\n"):
+            out = render(
+                f"stateDiagram-v2\n{direction} state C2 {{\n  [*] --> S3\n  S3 --> S4\n }}\n"
+                " S1 --> C2\n C2 --> C2 : retry\n"
+            )
+            assert "──S3──" not in out and "retry" in out, out
+            assert _arrowheads(out) == 4, out
+
+    def test_a_transition_back_to_a_state_its_loops_wall_in_is_drawn_whole(self):
+        out = render(
+            "stateDiagram-v2\n S12 --> S12 : check\n S12 --> S12\n state C13 {\n"
+            "  state \"Pending payment23\" as S23\n }\n S12 --> C13 : error\n C13 --> S12 : back\n"
+            " S12 --> S12 : submit\n"
+        )
+        assert _arrowheads(out) == 5 and "back" in out, out
+        title = next(r for r in out.split("\n") if "C13" in r)
+        assert "─" not in title.replace("C13", "").strip(" │"), out
+
+
+class TestDividersStayBetweenRegions:
+    def test_a_divider_moves_with_the_columns_added_for_a_label(self):
+        out = render(
+            "stateDiagram-v2\n state C2 {\n  state C4 {\n   state C9 {\n    S11 --> S12\n"
+            "    S12 --> S11 : 支付失败9\n    S13 --> S14 : timeout11\n    S13 --> S14\n   }\n  }\n"
+            "  S3 --> C4 : 确认13\n  --\n  [*] --> S15 : yes14\n }\n"
+        )
+        assert len(_divider_columns(out)) == 1, out
+
+    def test_a_parents_divider_passes_a_nested_composite_and_its_title(self):
+        out = render(
+            "stateDiagram-v2\n state Outer {\n  state Inner {\n   A --> B\n   --\n   C --> D\n  }\n"
+            "  --\n  E --> F\n }\n"
+        )
+        assert "│ Inner" in out and sum(bool(re.search(r"├┄+┤", r)) for r in out.split("\n")) == 1, out
+        assert len(_divider_columns(out)) == 1, out
+
+    def test_a_parents_divider_passes_the_states_a_nested_composite_moved(self):
+        out = render(
+            "stateDiagram-v2\n direction LR\n state Outer {\n  state Inner {\n   A --> A : tick\n   --\n"
+            "   state \"Waiting\" as W\n  }\n  Inner --> B\n  --\n  C --> C : poll\n }\n"
+        )
+        assert "Waiting" in out and sum(bool(re.search(r"├┄+┤", r)) for r in out.split("\n")) == 2, out
+
+    def test_a_nested_composite_keeps_its_shape_when_its_region_moves(self):
+        out = render(
+            "stateDiagram-v2\n state C3 {\n  S4 --> S6\n  --\n  state C15 {\n   S9 --> C10 : go\n"
+            "   S8 --> S7 : pay\n   --\n   [*] --> S22\n   S22 --> S23\n  }\n }\n S1 --> S1\n"
+        )
+        assert len(_divider_columns(out)) == 1, out
+
+    def test_each_regions_lines_and_labels_stay_inside_it(self):
+        out = render(
+            "stateDiagram-v2\n state Active {\n  [*] --> NumOff\n  NumOff --> NumOn : EvNumLockPressed\n"
+            "  NumOn --> NumOff : EvNumLockPressed\n  --\n  [*] --> CapsOff\n  CapsOff --> CapsOn : EvCapsLockPressed\n"
+            "  CapsOn --> CapsOff : EvCapsLockPressed\n  --\n  [*] --> ScrollOff\n"
+            "  ScrollOff --> ScrollOn : EvScrollLockPressed\n  ScrollOn --> ScrollOff : EvScrollLockPressed\n }\n"
+        )
+        first, second = _divider_columns(out)
+        for row in out.split("\n"):
+            for label, lo, hi in (("EvNumLock", 0, first), ("EvCapsLock", first, second), ("EvScrollLock", second, len(row))):
+                at = row.find(label)
+                while at >= 0:
+                    assert lo < at < hi, out
+                    at = row.find(label, at + 1)
+
+
+class TestNotesKeepOffLines:
+    def test_a_note_with_a_line_beside_its_state_moves_past_the_line(self):
+        out = render(
+            "stateDiagram-v2\n [*] --> S1\n S1 --> S2\n S2 --> S3\n S2 --> S4\n S2 --> C5\n state C5 {\n"
+            "  [*] --> S6\n  note left of S6 : remember this\n }\n C5 --> S4 : line one\n"
+        )
+        rows = out.split("\n")
+        at = next(i for i, r in enumerate(rows) if "remember this" in r)
+        assert not any("┼" in r for r in rows[at - 1:at + 2]), out

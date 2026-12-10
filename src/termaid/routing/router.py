@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from itertools import chain
 from typing import Callable
 
@@ -15,10 +16,12 @@ from ..layout.grid import (
     SG_BORDER_PAD, AttachDir, GridLayout, NodePlacement, SubgraphBounds, compute_layout,
 )
 from ..layout.layers import BusKey, bus_edges, joins_own_member
-from ..layout.subgraphs import crossed_dividers, divider_walls, drawn_title_cuts, grew_for_crossing, lanes_past_boxes
+from ..layout.subgraphs import (
+    crossed_dividers, divider_walls, drawn_on_dividers, drawn_title_cuts, grew_for_crossing, lanes_past_boxes,
+)
 from ..layout.sides import (
     attach_sides, edge_flows, loop_lane, loop_reach, loop_shares_lane, parallel_edges, parallel_offsets,
-    self_loops,
+    self_loops, subgraph_loops,
 )
 from .pathfinder import find_path, simplify_path
 
@@ -170,6 +173,15 @@ def _layout_and_route(
             inline_labels=inline_labels, title_cuts=cuts, regions_apart=apart,
         )
         routed = route_edges(graph, layout)
+    # The passes above each fix what they look for and check no more. A
+    # line a later pass put back on a divider gets the divider a lane of
+    # its own once more, as a last round.
+    if not apart and drawn_on_dividers(layout, [(re.edge.source, re.edge.target, re.draw_path) for re in routed]):
+        layout = compute_layout(
+            graph, padding_x, padding_y, gap, max_label_width, extra, lanes,
+            inline_labels=inline_labels, title_cuts=cuts, regions_apart=True,
+        )
+        routed = route_edges(graph, layout)
     return layout, routed
 
 
@@ -311,6 +323,16 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
             if not shared:
                 owned_loops.add(re.index)
 
+    # A subgraph's loops run out from its border, beside its box.
+    box_loops = subgraph_loops(graph)
+    for sg_id, edges in box_loops.items():
+        if sg_id in sg_bounds:
+            for edge in edges:
+                re = _route_subgraph_loop(edge, sg_bounds[sg_id], edges, direction)
+                re.index = index_of[id(edge)]
+                routed.append(re)
+                loop_edges.add(re.index)
+
     member_edges: list[int] = []
     order = _routing_order(graph, layout, buses)
     for pos, i in enumerate(order):
@@ -372,7 +394,7 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
     _step_off_four_way_splits(routed, layout, vertical, bus_of)
     _fit_boxes_to_corridors(facing_homes, layout, sg_bounds, corridors, vertical)
     for i in member_edges:
-        re = _route_member_edge(graph.edges[i], layout, sg_bounds, direction)
+        re = _route_member_edge(graph.edges[i], layout, sg_bounds, sg_regions, direction)
         if re is not None:
             re.index = i
             routed.append(re)
@@ -385,9 +407,9 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
         if re.index in member_edges:
             continue
         if edge.source_is_subgraph and edge.source in sg_bounds:
-            _clip_endpoint_to_box(re.draw_path, sg_bounds[edge.source], from_start=True)
+            re.start_dir = _clip_endpoint_to_box(re.draw_path, sg_bounds[edge.source], True) or re.start_dir
         if edge.target_is_subgraph and edge.target in sg_bounds:
-            _clip_endpoint_to_box(re.draw_path, sg_bounds[edge.target], from_start=False)
+            re.end_dir = _clip_endpoint_to_box(re.draw_path, sg_bounds[edge.target], False) or re.end_dir
 
     # Post-process: spread edges that share the same target endpoint so
     # arrows don't overlap on the same cell.  Start points are NOT spread
@@ -399,77 +421,243 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
     _nest_arrivals(routed, layout)
     _split_unlike_departures(routed, layout, vertical)
     _keep_runs_off_titles(routed, layout)
+    # Lines that meet at an end share one arrowhead there.
+    ends = Counter(point for re in routed if len(re.draw_path) > 1 for point in (re.draw_path[0], re.draw_path[-1]))
+    for re in routed:
+        if not re.edge.is_self_reference:
+            re.draw_path[:] = [p for k, p in enumerate(re.draw_path) if k == 0 or p != re.draw_path[k - 1]]
+        if len(re.draw_path) > 1 and ends[re.draw_path[0]] == 1 and ends[re.draw_path[-1]] == 1:
+            _square_up(re, layout)
 
     return routed
+
+
+_OUT = {
+    AttachDir.TOP: (0, -1), AttachDir.BOTTOM: (0, 1), AttachDir.LEFT: (-1, 0), AttachDir.RIGHT: (1, 0),
+}
+
+
+def malformed(re: RoutedEdge) -> bool:
+    """Whether a line's path cannot be drawn as it should be: a segment
+    that is not level or upright, a point repeated, or an end with an
+    arrowhead whose last segment has no cell for it apart from its corner."""
+    path = re.draw_path
+    if len(path) < 2:
+        return False
+    for (x0, y0), (x1, y1) in zip(path, path[1:]):
+        if (x0 == x1) == (y0 == y1):
+            return True
+    if re.edge.is_self_reference or len(path) < 3:
+        return False
+    span = lambda a, b: abs(a[0] - b[0]) + abs(a[1] - b[1])  # noqa: E731
+    return (re.edge.has_arrow_end and span(path[-2], path[-1]) < 2) or (
+        re.edge.has_arrow_start and span(path[0], path[1]) < 2
+    )
+
+
+def _square_up(re: RoutedEdge, layout: GridLayout) -> None:
+    """Route a line whose path is malformed plainly again: out of each end
+    square to its side for two cells, and between those with one corner,
+    on whichever side keeps the ends whole, crosses no box and runs along
+    no subgraph's border. A line too short at an end keeps its path where
+    no plain one is clean; a line with a slanted segment, which cannot be
+    drawn, takes one anyway."""
+    if not malformed(re) or re.edge.is_self_reference:
+        return
+    start, end = re.draw_path[0], re.draw_path[-1]
+    (dx0, dy0), (dx1, dy1) = _OUT[re.start_dir], _OUT[re.end_dir]
+    s1, e1 = (start[0] + 2 * dx0, start[1] + 2 * dy0), (end[0] + 2 * dx1, end[1] + 2 * dy1)
+    tries = [_corners([start, s1, corner, e1, end]) for corner in ((s1[0], e1[1]), (e1[0], s1[1]))]
+    boxes = [
+        (p.draw_x, p.draw_y, p.draw_x + p.draw_width - 1, p.draw_y + p.draw_height - 1)
+        for p in layout.placements.values()
+    ]
+
+    def along_border(a: tuple[int, int], b: tuple[int, int]) -> bool:
+        return any(
+            (a[1] == b[1] and a[1] in (sb.y, sb.y + sb.height - 1)
+             and max(min(a[0], b[0]), sb.x) < min(max(a[0], b[0]), sb.x + sb.width - 1))
+            or (a[0] == b[0] and a[0] in (sb.x, sb.x + sb.width - 1)
+                and max(min(a[1], b[1]), sb.y) < min(max(a[1], b[1]), sb.y + sb.height - 1))
+            for sb in layout.subgraph_bounds
+        )
+
+    def clean(path: list[tuple[int, int]]) -> bool:
+        cells = _draw_cells(path)
+        return (
+            not malformed(replace(re, draw_path=path))
+            and all(x >= 0 and y >= 0 for x, y in cells)
+            and not any(x0 < x < x1 and y0 < y < y1 for x, y in cells for x0, y0, x1, y1 in boxes)
+            and not any(along_border(a, b) for a, b in zip(path, path[1:]))
+        )
+
+    slanted = any((a[0] == b[0]) == (a[1] == b[1]) for a, b in zip(re.draw_path, re.draw_path[1:]))
+    path = next((path for path in tries if clean(path)), tries[0] if slanted else None)
+    if path is not None:
+        re.draw_path[:] = path
+
+
+def _corners(points: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The points with repeats left out, and those on a straight run
+    between their neighbours, which are no corners."""
+    path: list[tuple[int, int]] = []
+    for point in points:
+        if not path or point != path[-1]:
+            path.append(point)
+    k = 1
+    while k < len(path) - 1:
+        (x0, y0), (x2, y2) = path[k - 1], path[k + 1]
+        if x0 == path[k][0] == x2 or y0 == path[k][1] == y2:
+            del path[k]
+            k = max(k - 1, 1)
+        else:
+            k += 1
+    return path
 
 
 def _route_member_edge(
     edge: Edge,
     layout: GridLayout,
     sg_bounds: dict[str, SubgraphBounds],
+    sg_regions: dict[str, tuple[int, int, int, int]],
     direction: Direction,
 ) -> RoutedEdge | None:
     """A short straight line between a subgraph's border and a node inside
     it, on the nearest side where it crosses no other box, border or title.
 
     It leaves the subgraph's border toward the node, or the node toward
-    the border, so the edge reads as going in or out of the subgraph.
+    the border, so the edge reads as going in or out of the subgraph. A
+    two-way line is a cell longer, for an arrowhead at each end. Its grid
+    path runs from the subgraph's border lane to the node's side.
     """
     into_member = edge.source_is_subgraph
     sb = sg_bounds.get(edge.source if into_member else edge.target)
     p = layout.placements.get(edge.target if into_member else edge.source)
-    if sb is None or p is None:
+    region = sg_regions.get(sb.subgraph.id) if sb else None
+    if sb is None or p is None or region is None:
         return None
     cx, cy = p.draw_x + p.draw_width // 2, p.draw_y + p.draw_height // 2
     right, bottom = sb.x + sb.width - 1, sb.y + sb.height - 1
-    # (border point, box point, side of the box), flow side first.
+    col, row = p.grid.col, p.grid.row
+    min_col, max_col, min_row, max_row = region
+    # (border point, box point, side of the box, grid border, grid side),
+    # flow side first.
     sides = [
-        ((cx, sb.y), (cx, p.draw_y), AttachDir.TOP),
-        ((sb.x, cy), (p.draw_x, cy), AttachDir.LEFT),
-        ((cx, bottom), (cx, p.draw_y + p.draw_height - 1), AttachDir.BOTTOM),
-        ((right, cy), (p.draw_x + p.draw_width - 1, cy), AttachDir.RIGHT),
+        ((cx, sb.y), (cx, p.draw_y), AttachDir.TOP, (col, min_row), (col, row - 1)),
+        ((sb.x, cy), (p.draw_x, cy), AttachDir.LEFT, (min_col, row), (col - 1, row)),
+        ((cx, bottom), (cx, p.draw_y + p.draw_height - 1), AttachDir.BOTTOM, (col, max_row), (col, row + 1)),
+        ((right, cy), (p.draw_x + p.draw_width - 1, cy), AttachDir.RIGHT, (max_col, row), (col + 1, row)),
     ]
     if not direction.is_vertical:
         sides[0], sides[1], sides[2], sides[3] = sides[1], sides[0], sides[3], sides[2]
     if not into_member:
         sides = sides[2:] + sides[:2]
+    least = 3 if edge.has_arrow_start and edge.has_arrow_end else 2
     title = (sb.title_row, sb.x + 1, sb.x + 2 + len(sb.subgraph.label))
+    # The boxes that hold the member, this one's parents and the boxes
+    # between its border and the member, are crossed or run inside; their
+    # titles and dividers are kept off.
+    holders = [b for b in layout.subgraph_bounds if p.node_id in _sg_member_ids(b.subgraph)]
     boxes = [
         (o.draw_x, o.draw_y, o.draw_x + o.draw_width - 1, o.draw_y + o.draw_height - 1)
         for nid, o in layout.placements.items() if nid != p.node_id
     ] + [
         (b.x, b.y, b.x + b.width - 1, b.y + b.height - 1)
-        for b in layout.subgraph_bounds if b is not sb
+        for b in layout.subgraph_bounds if b not in holders
+    ] + [
+        (b.x + 1, b.title_row, b.x + 2 + len(b.subgraph.label), b.title_row)
+        for b in holders if b is not sb and b.subgraph.label
+    ] + [
+        (at, b.y, at, b.y + b.height - 1) if upright else (b.x, at, b.x + b.width - 1, at)
+        for b in holders for upright, at in b.dividers
     ]
 
-    def clear(a: tuple[int, int], b: tuple[int, int]) -> bool:
+    def clear(a: tuple[int, int], b: tuple[int, int], length: int, past_title: bool) -> bool:
         (x0, y0), (x1, y1) = a, b
         lo_x, hi_x, lo_y, hi_y = min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)
-        if hi_x - lo_x + hi_y - lo_y < 2:
+        if hi_x - lo_x + hi_y - lo_y < length:
             return False
-        if lo_y <= title[0] <= hi_y and title[1] <= lo_x and hi_x <= title[2]:
+        if not past_title and lo_y <= title[0] <= hi_y and title[1] <= lo_x and hi_x <= title[2]:
             return False
         return not any(
             lo_x <= bx1 and bx0 <= hi_x and lo_y <= by1 and by0 <= hi_y
             for bx0, by0, bx1, by1 in boxes
         )
 
-    open_sides = [side for side in sides if clear(side[0], side[1])]
+    # Where no other side is open, the line crosses the title's row and the
+    # title moves beside it; where none is long enough for two arrowheads,
+    # it is drawn with room for one.
+    open_sides: list = []
+    for length, past_title in ((least, False), (least, True), (2, False), (2, True)):
+        open_sides = open_sides or [side for side in sides if clear(side[0], side[1], length, past_title)]
     if not open_sides:
-        return None
-    border, box, side = min(
+        return _route_member_edge_around(edge, layout, sb, [s[2:] for s in sides], into_member)
+    border, box, side, grid_border, grid_box = min(
         open_sides, key=lambda s: abs(s[0][0] - s[1][0]) + abs(s[0][1] - s[1][1]),
     )
     away = {AttachDir.TOP: AttachDir.BOTTOM, AttachDir.BOTTOM: AttachDir.TOP,
             AttachDir.LEFT: AttachDir.RIGHT, AttachDir.RIGHT: AttachDir.LEFT}[side]
     path = [border, box] if into_member else [box, border]
+    grid_path = [grid_border, grid_box] if into_member else [grid_box, grid_border]
+    (c0, r0), (c1, r1) = grid_path
     return RoutedEdge(
         edge=edge,
+        grid_path=grid_path,
         draw_path=path,
         start_dir=away if into_member else side,
         end_dir=side if into_member else away,
         label=edge.label,
+        occupied_cells={
+            (c, r) for c in range(min(c0, c1), max(c0, c1) + 1) for r in range(min(r0, r1), max(r0, r1) + 1)
+        },
     )
+
+
+def _route_member_edge_around(
+    edge: Edge,
+    layout: GridLayout,
+    sb: SubgraphBounds,
+    sides: list[tuple[AttachDir, tuple[int, int], tuple[int, int]]],
+    into_member: bool,
+) -> RoutedEdge | None:
+    """A line between a subgraph's border and a member that every side of
+    the member has something in the way of: the shortest route round the
+    boxes from the member's side to the border's lane, ending on the border."""
+    best = None
+    for side, grid_border, grid_box in sides:
+        found = find_path(*grid_box, *grid_border, layout.is_free)
+        if found and (best is None or len(found) < len(best[0])):
+            best = (found, side)
+    if best is None:
+        return None
+    found, side = best
+    grid_path = simplify_path(found)
+    path = [layout.grid_to_draw_center(c, r) for c, r in grid_path]
+    # The line leaves the member's side square to it, for its end to move
+    # onto the drawn box.
+    if len(path) > 1 and (path[0][0] == path[1][0]) != (side in (AttachDir.TOP, AttachDir.BOTTOM)):
+        path.insert(0, path[0])
+    x, y = path[-1]
+    at = {
+        AttachDir.TOP: (x, sb.y), AttachDir.BOTTOM: (x, sb.y + sb.height - 1),
+        AttachDir.LEFT: (sb.x, y), AttachDir.RIGHT: (sb.x + sb.width - 1, y),
+    }[side]
+    if len(path) > 1 and (path[-2][0] == x) == (at[0] == x):
+        path[-1] = at
+    else:
+        path.append(at)
+    away = {AttachDir.TOP: AttachDir.BOTTOM, AttachDir.BOTTOM: AttachDir.TOP,
+            AttachDir.LEFT: AttachDir.RIGHT, AttachDir.RIGHT: AttachDir.LEFT}[side]
+    re = RoutedEdge(
+        edge=edge, grid_path=grid_path, draw_path=path, start_dir=side, end_dir=away,
+        label=edge.label, occupied_cells=set(found),
+    )
+    if into_member:
+        re.grid_path.reverse()
+        re.draw_path.reverse()
+        re.start_dir, re.end_dir = away, side
+    _attach_to_boxes([re], layout)
+    return re
 
 
 def _attach_to_boxes(routed: list[RoutedEdge], layout: GridLayout) -> None:
@@ -1111,7 +1299,8 @@ def _spread_shared_endpoints(
     end_groups: dict[tuple[int, int], list[RoutedEdge]] = defaultdict(list)
     leaving: dict[tuple[int, int], list[RoutedEdge]] = defaultdict(list)
     for re in routed:
-        if len(re.draw_path) >= 2:
+        # A loop's ends are its own: other lines keep off them.
+        if len(re.draw_path) >= 2 and not re.edge.is_self_reference:
             end_groups[re.draw_path[-1]].append(re)
             leaving[re.draw_path[0]].append(re)
 
@@ -1394,15 +1583,16 @@ def _clip_endpoint_to_box(
     draw_path: list[tuple[int, int]],
     sb: SubgraphBounds,
     from_start: bool,
-) -> None:
-    """Snap one end of a draw path onto a subgraph's border rectangle.
+) -> AttachDir | None:
+    """Snap one end of a draw path onto a subgraph's border rectangle,
+    and give the side of the box it meets there.
 
     The path was routed from a member node inside the box; drop the part
     inside the box and move the terminal point to where the path crosses
     the border, so the edge visually attaches to the subgraph itself.
     """
     if len(draw_path) < 2:
-        return
+        return None
 
     pts = draw_path if from_start else draw_path[::-1]
     x0, y0 = sb.x, sb.y
@@ -1415,7 +1605,7 @@ def _clip_endpoint_to_box(
     while k < len(pts) and strictly_inside(pts[k]):
         k += 1
     if k >= len(pts):
-        return  # path never leaves the box; keep as-is
+        return None  # path never leaves the box; keep as-is
 
     if k == 0:
         # Terminal point is already on/outside the border: pull it back
@@ -1439,7 +1629,30 @@ def _clip_endpoint_to_box(
     if len(new) >= 2 and new[0] == new[1]:
         new = new[1:]
     if len(new) < 2:
-        return  # degenerate; keep the original path
+        return None  # degenerate; keep the original path
+
+    # A line that reaches the border running along it meets it square
+    # instead: where it comes in level with the box, straight on; else
+    # turning onto it from two cells out, two cells in from the corner it
+    # comes round.
+    if len(new) >= 3:
+        (cx, cy), (nx, ny), (mx, my) = new[0], new[1], new[2]
+        if cy == ny and cy in (y0, y1) and nx == mx:
+            out = -1 if cy == y0 else 1
+            step = min(2, (my - ny) * out - 1)
+            col = min(max(nx, x0 + 2), x1 - 2)
+            if col == nx:
+                new[0:2] = [(nx, cy)]
+            elif step > 0:
+                new[0:2] = [(col, cy), (col, cy + out * step), (nx, ny + out * step)]
+        elif cx == nx and cx in (x0, x1) and ny == my:
+            out = -1 if cx == x0 else 1
+            step = min(2, (mx - nx) * out - 1)
+            row = min(max(ny, y0 + 2), y1 - 2)
+            if row == ny:
+                new[0:2] = [(cx, ny)]
+            elif step > 0:
+                new[0:2] = [(cx, row), (cx + out * step, row), (nx + out * step, ny)]
 
     # If the last turn sits right next to the border, the terminal segment
     # has no room for the arrowhead/tee plus a line cell. Shift the turn
@@ -1466,9 +1679,13 @@ def _clip_endpoint_to_box(
                 new[1] = (new_x, ny)
                 new[2] = (new_x, my)
 
+    end, nxt = new[0], new[1]
     if not from_start:
         new = new[::-1]
     draw_path[:] = new
+    if end[0] == nxt[0]:
+        return AttachDir.TOP if end[1] == y0 else AttachDir.BOTTOM if end[1] == y1 else None
+    return AttachDir.LEFT if end[0] == x0 else AttachDir.RIGHT if end[0] == x1 else None
 
 
 def _compute_sg_regions(
@@ -2048,16 +2265,37 @@ def _route_edge(
     else:
         # Crowding costs can spend the step limit before either relaxed
         # search gets around the lines. A route that only keeps off boxes,
-        # with steps enough to cover the grid, rarely fails.
+        # with steps enough to cover the grid, rarely fails; where both
+        # sides it was given are walled in, by loops, say, it leaves and
+        # meets the boxes on whichever sides give the shortest route. A
+        # subgraph's end is routed from the cells of one of its members
+        # and cut back to the border afterwards, so that member's box and
+        # loops are no wall to it.
+        inside = {
+            layout.grid_occupied.get((p.grid.col, p.grid.row))
+            for p, is_sg in ((src, edge.source_is_subgraph), (tgt, edge.target_is_subgraph)) if is_sg
+        }
+        steps = len(layout.col_widths) * len(layout.row_heights)
         start_dir, end_dir = preferred
-        path = find_path(
-            *start_pref, *end_pref, layout.is_free,
-            max_iterations=len(layout.col_widths) * len(layout.row_heights),
-        )
+        path = None
+        for sides_tried in (preferred, *((a, b) for a in AttachDir for b in AttachDir)):
+            found = find_path(
+                *_get_attach_point(src, sides_tried[0]), *_get_attach_point(tgt, sides_tried[1]),
+                lambda c, r: layout.is_free(c, r, inside), max_iterations=steps,
+            )
+            if found and (path is None or len(found) < len(path)):
+                path, (start_dir, end_dir) = found, sides_tried
+            if path and sides_tried == preferred:
+                break
         if path is None:
-            # One corner. A diagonal segment is never walked to its end.
+            # One corner, or none where the ends line up. A diagonal
+            # segment is never walked to its end.
             vertical = preferred[0] in (AttachDir.TOP, AttachDir.BOTTOM)
-            path = [start_pref, (start_pref[0], end_pref[1]) if vertical else (end_pref[0], start_pref[1]), end_pref]
+            corner = (start_pref[0], end_pref[1]) if vertical else (end_pref[0], start_pref[1])
+            path = [start_pref]
+            for cell in (corner, end_pref):
+                if cell != path[-1]:
+                    path.append(cell)
 
     simplified = simplify_path(path)
 
@@ -2077,6 +2315,28 @@ def _route_edge(
         occupied_cells=occupied,
         crowded=crowded,
     )
+
+
+def _route_subgraph_loop(
+    edge: Edge, sb: SubgraphBounds, box_loops: list[Edge], direction: Direction,
+) -> RoutedEdge:
+    """A subgraph's own loop, out from its border and back beside its box:
+    from its right border, the loops a row apart down it, in TD and BT;
+    from its bottom border, side by side along it, in LR and RL."""
+    k = next(k for k, e in enumerate(box_loops) if e is edge)
+    if direction.is_vertical:
+        x = sb.x + sb.width - 1
+        y = (sb.y + 1 if sb.title_below else sb.title_row + 1) + 2 * k
+        far = x + loop_reach(edge)
+        draw_path = [(x, y), (far, y), (far, y + 1), (x, y + 1)]
+        side = AttachDir.RIGHT
+    else:
+        x = sb.x + 2 + sum(loop_reach(e) + 1 for e in box_loops[:k])
+        y = sb.y + sb.height - 1
+        right = x + loop_reach(edge)
+        draw_path = [(x, y), (x, y + 2), (right, y + 2), (right, y)]
+        side = AttachDir.BOTTOM
+    return RoutedEdge(edge=edge, draw_path=draw_path, start_dir=side, end_dir=side, label=edge.label)
 
 
 def _route_self_edge(

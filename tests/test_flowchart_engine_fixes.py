@@ -227,6 +227,23 @@ class TestSubgraphToItsOwnMember:
         # B's edge leaves its box and ends on the subgraph's border.
         assert "┬" in rows[bottom] or "├" in rows[top + 1] or "┤" in rows[top + 1], "\n".join(rows)
 
+    def test_a_two_way_edge_draws_both_arrowheads(self):
+        for direction in ("TD", "LR", "RL"):
+            for link in ("S <--> A", "A <--> S"):
+                out = render(f"graph {direction}\nsubgraph S\nA\nend\n{link}")
+                assert sum(out.count(c) for c in "▲▼◄►") == 2, (direction, link, out)
+
+    def test_a_two_way_edge_in_a_box_with_no_room_for_two_arrowheads_still_draws(self):
+        out = render("graph BT\nsubgraph S\nA\nend\nS <--> A")
+        assert sum(out.count(c) for c in "▲▼◄►") == 1, out
+
+    def test_a_nested_box_draws_its_edge_to_its_own_member(self):
+        for direction in ("TD", "LR", "BT", "RL"):
+            out = render(
+                f"graph {direction}\nsubgraph O [Outer]\nC\nsubgraph I [Inner]\nA --> B\nend\nend\nI -->|load| A"
+            )
+            assert "load" in out and sum(out.count(c) for c in "▲▼◄►") == 2, (direction, out)
+
     def test_a_member_edge_does_not_stretch_the_layout(self):
         plain = render("graph TD\nsubgraph S\nA --> B\nend\nC-->S")
         linked = render("graph TD\nsubgraph S\nA --> B\nend\nS --> A\nC-->S")
@@ -247,3 +264,17 @@ class TestNestedSubgraphGapsInLR:
         inner_bottom = next(i for i, r in enumerate(rows) if "└─────────┘" in r)
         c_top = next(i for i, r in enumerate(rows) if i > inner_bottom and "┌─────┐" in r)
         assert c_top - inner_bottom <= 3, "\n".join(rows)
+
+
+class TestArrivalsOnASubgraph:
+    def test_a_line_into_a_subgraph_meets_its_border_square_in_bt(self):
+        out = render(
+            "flowchart BT\nsubgraph be [Backend]\napi\nend\nclient <--> lb\nlb ==> api\nlb -.-> cache\nclient --> be"
+        )
+        rows = out.split("\n")
+        bottom = next(i for i, r in enumerate(rows) if r.startswith(" └"))
+        # The line from client arrives under the box, not along its border
+        # to a corner.
+        right = rows[bottom].find("┘")
+        assert right > 0, out
+        assert "▲" in rows[bottom + 1][:right], out
