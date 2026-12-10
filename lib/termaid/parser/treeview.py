@@ -110,7 +110,9 @@ def _levels(lines: list[str]) -> list[tuple[int, str]]:
 
 def _node(content: str) -> TreeNode | None:
     """The node a line writes, or None for a line with no name."""
-    if content[:1] in "\"'" and content.find(content[0], 1) > 0:
+    if not content:
+        return None
+    if content[0] in "\"'" and content.find(content[0], 1) > 0:
         end = content.find(content[0], 1)
         name, tail = content[1:end], content[end + 1:]
         if tail.startswith("/"):

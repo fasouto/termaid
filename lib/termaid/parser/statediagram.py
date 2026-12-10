@@ -97,6 +97,15 @@ class _StateDiagramParser:
                 self._subgraph_stack.pop()
             return
 
+        # `--` parts a composite state into concurrent regions
+        if lower == "--":
+            if self._subgraph_stack:
+                sg = self._subgraph_stack[-1]
+                if not sg.regions:
+                    sg.regions.append([*sg.node_ids, *(child.id for child in sg.children)])
+                sg.regions.append([])
+            return
+
         # Note: `note right of A : text`, or `note left of A` with its text
         # on the lines up to `end note`
         note_match = re.match(
@@ -204,6 +213,8 @@ class _StateDiagramParser:
         )
         if self._subgraph_stack:
             self._subgraph_stack[-1].children.append(sg)
+            if self._subgraph_stack[-1].regions:
+                self._subgraph_stack[-1].regions[-1].append(sg_id)
         else:
             self.graph.subgraphs.append(sg)
         self._subgraph_stack.append(sg)
@@ -301,6 +312,8 @@ class _StateDiagramParser:
             sg = self._subgraph_stack[-1]
             if node_id not in sg.node_ids:
                 sg.node_ids.append(node_id)
+                if sg.regions:
+                    sg.regions[-1].append(node_id)
 
     def _stereotype_to_shape(self, stereotype: str | None) -> NodeShape:
         if not stereotype:

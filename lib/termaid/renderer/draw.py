@@ -11,16 +11,18 @@ Drawing order (back to front):
 """
 from __future__ import annotations
 
+import itertools
 from dataclasses import dataclass
 
 from ..graph.model import ArrowType, EdgeStyle, Graph, GraphNote, Node
 from ..graph.shapes import NodeShape
 from ..layout.grid import GridLayout, NodePlacement, SubgraphBounds, compute_layout
 from ..layout.notes import NOTE_GAP, note_on_right, note_size
-from ..routing.router import AttachDir, RoutedEdge, layout_and_route
-from .canvas import Canvas
+from ..routing.router import AttachDir, RoutedEdge, layout_and_route, without_repeats
+from ..layout.architecture import meet_at_junctions
+from .canvas import _DIRECTION_TO_CHAR, DOWN, LEFT, RIGHT, UP, Canvas
 from ..utils import display_width, truncate_to_width
-from .charset import ASCII, CharSet, UNICODE, default_charset
+from .charset import CharSet, default_charset
 from .shapes import SHAPE_RENDERERS, draw_rectangle
 
 
@@ -28,10 +30,10 @@ def render_graph(
     graph: Graph,
     use_ascii: bool = False,
     padding_x: int = 4,
-    padding_y: int = 2,
+    padding_y: int = 0,
     rounded_edges: bool = True,
     gap: int = 4,
-    inline_edge_labels: bool = False,
+    inline_edge_labels: bool = True,
     max_label_width: int | None = None,
 ) -> str:
     """Render a graph to a string.
@@ -40,10 +42,10 @@ def render_graph(
         graph: The parsed graph model
         use_ascii: Use ASCII characters instead of Unicode
         padding_x: Horizontal padding inside node boxes
-        padding_y: Vertical padding inside node boxes
+        padding_y: Vertical padding inside node boxes (default: 0)
         rounded_edges: Use rounded corners on edge turns (╭╮╰╯ vs ┌┐└┘)
         gap: Space between nodes (default: 4)
-        inline_edge_labels: Attach labels directly to their edge segments
+        inline_edge_labels: Write labels into a gap of their own lines (default)
         max_label_width: Wrap node labels wider than this (default: 20)
 
     Returns:
@@ -63,10 +65,10 @@ def render_graph_canvas(
     graph: Graph,
     use_ascii: bool = False,
     padding_x: int = 4,
-    padding_y: int = 2,
+    padding_y: int = 0,
     rounded_edges: bool = True,
     gap: int = 4,
-    inline_edge_labels: bool = False,
+    inline_edge_labels: bool = True,
     max_label_width: int | None = None,
     cs: CharSet | None = None,
 ) -> Canvas | None:
@@ -79,11 +81,28 @@ def render_graph_canvas(
 
     cs = cs or default_charset(use_ascii)
 
-    layout, routed = layout_and_route(graph, padding_x, padding_y, gap, max_label_width)
+    layout, routed = layout_and_route(graph, padding_x, padding_y, gap, max_label_width, inline_edge_labels)
+    junctions = meet_at_junctions(graph, layout, routed) if graph.grid_positions else {}
     notes = _place_notes(graph, layout, routed)
     if graph.direction.is_reversed:
         _mirror(layout, routed, notes, vertical=graph.direction.is_vertical)
 
+    # A label with no room by its own line asks for the few columns it
+    # needs there, and the drawing is made again with them.
+    room: list[tuple[int, int]] = []
+    canvas = _draw(graph, layout, routed, notes, junctions, cs, rounded_edges, inline_edge_labels, room)
+    # Junction points are fixed cells, so a drawing that has them is not widened.
+    if room and not junctions:
+        _widen(layout, routed, notes, room)
+        canvas = _draw(graph, layout, routed, notes, junctions, cs, rounded_edges, inline_edge_labels, None)
+    return canvas
+
+
+def _draw(
+    graph: Graph, layout: GridLayout, routed: list[RoutedEdge], notes: list[_NoteBox],
+    junctions: dict[tuple[int, int], set[tuple[int, int]]], cs: CharSet,
+    rounded_edges: bool, inline_edge_labels: bool, room: list[tuple[int, int]] | None,
+) -> Canvas:
     # Create canvas (add some margin)
     # Account for edge paths and notes that may extend beyond node
     # boundaries (e.g. back edges routed to the right/below of all nodes)
@@ -99,9 +118,11 @@ def render_graph_canvas(
     canvas = Canvas(width, height)
 
     # 1. Draw subgraphs (background layer)
+    titles = _place_titles(layout, routed, cs)
     _draw_subgraph_borders(canvas, layout, cs)
-    _draw_subgraph_labels(canvas, layout, cs)
-    _protect_subgraphs(canvas, layout)
+    for row, col, title in titles:
+        canvas.put_text(row, col, title, style="subgraph_label")
+    _protect_subgraphs(canvas, layout, titles)
 
     # 2. Draw nodes
     _draw_nodes(canvas, graph, layout, cs)
@@ -111,7 +132,10 @@ def render_graph_canvas(
         canvas, graph, layout, routed, cs,
         rounded_edges=rounded_edges,
         inline_edge_labels=inline_edge_labels,
+        room=room,
     )
+    for (x, y), arms in junctions.items():
+        canvas.put(y, x, _junction_char(arms, cs), merge=False, style="edge")
 
     # 4. Draw notes (on top of everything else)
     _draw_notes(canvas, notes, cs)
@@ -119,8 +143,38 @@ def render_graph_canvas(
     return canvas
 
 
+def _widen(
+    layout: GridLayout, routed: list[RoutedEdge], notes: list[_NoteBox], room: list[tuple[int, int]],
+) -> None:
+    """Insert blank columns: for each (column, count), everything from that
+    column rightward moves right by count. Lines across it grow longer, and
+    so does a subgraph box across it."""
+    cuts: dict[int, int] = {}
+    for x, k in room:
+        cuts[x] = max(cuts.get(x, 0), k)
+    # Right to left, so each column is still where it was asked for.
+    for x, k in sorted(cuts.items(), reverse=True):
+        for p in layout.placements.values():
+            if p.draw_x >= x:
+                p.draw_x += k
+        for sb in layout.subgraph_bounds:
+            if sb.x >= x:
+                sb.x += k
+            elif sb.x + sb.width > x:
+                sb.width += k
+                sb.content_width += k
+            sb.dividers = [(upright, at + k if upright and at >= x else at) for upright, at in sb.dividers]
+        for note in notes:
+            if note.x >= x:
+                note.x += k
+        for re in routed:
+            re.draw_path[:] = [(px + k if px >= x else px, py) for px, py in re.draw_path]
+        layout.canvas_width += k
+
+
 def layout_width(
     graph: Graph, padding_x: int, padding_y: int, gap: int, max_label_width: int | None,
+    inline_edge_labels: bool = True,
 ) -> int:
     """Columns a drawing of *graph* takes at least, from its layout alone.
 
@@ -128,7 +182,9 @@ def layout_width(
     routing and labels only add columns. RL turns the drawing around, so
     there the box nearest the left edge ends up against the right one.
     """
-    layout = compute_layout(graph, padding_x, padding_y, gap, max_label_width)
+    layout = compute_layout(
+        without_repeats(graph)[0], padding_x, padding_y, gap, max_label_width, inline_labels=inline_edge_labels,
+    )
     lefts = [p.draw_x for p in layout.placements.values()] + [b.x for b in layout.subgraph_bounds]
     if not lefts:
         return 0
@@ -159,6 +215,9 @@ def _mirror(
             p.draw_y = far - p.draw_y - p.draw_height
         for b in boxes:
             b.y = far - b.y - b.height
+        for sb in layout.subgraph_bounds:
+            sb.title_below = not sb.title_below
+            sb.dividers = [(upright, at if upright else far - 1 - at) for upright, at in sb.dividers]
         for re in routed:
             re.draw_path = [(x, far - 1 - y) for x, y in re.draw_path]
         layout.canvas_height = far
@@ -172,9 +231,26 @@ def _mirror(
             p.draw_x = far - p.draw_x - p.draw_width
         for b in boxes:
             b.x = far - b.x - b.width
+        for sb in layout.subgraph_bounds:
+            sb.dividers = [(upright, far - 1 - at if upright else at) for upright, at in sb.dividers]
         for re in routed:
             re.draw_path = [(far - 1 - x, y) for x, y in re.draw_path]
         layout.canvas_width = far
+
+
+_ARM_BITS = {(0, -1): UP, (0, 1): DOWN, (-1, 0): LEFT, (1, 0): RIGHT}
+
+
+def _junction_char(arms: set[tuple[int, int]], cs: CharSet) -> str:
+    """The character of the point where a junction's lines meet."""
+    across = any(dx for dx, _ in arms)
+    along = any(dy for _, dy in arms)
+    if across and along:
+        if cs.horizontal != "─":
+            return cs.cross
+        bits = sum(_ARM_BITS[arm] for arm in arms)
+        return _DIRECTION_TO_CHAR[bits]
+    return cs.line_horizontal if across else cs.line_vertical
 
 
 def _draw_subgraph_borders(canvas: Canvas, layout: GridLayout, cs: CharSet) -> None:
@@ -207,31 +283,81 @@ def _draw_subgraph_borders(canvas: Canvas, layout: GridLayout, cs: CharSet) -> N
             canvas.put(r, x, cs.sg_vertical, style="subgraph")
             canvas.put(r, x + w - 1, cs.sg_vertical, style="subgraph")
 
+        # Dashed lines between concurrent regions, joined to the border
+        for upright, at in sb.dividers:
+            if upright:
+                canvas.put(y, at, cs.tee_down, style="subgraph")
+                for r in range(y + 1, y + h - 1):
+                    canvas.put(r, at, cs.line_dotted_v, style="subgraph")
+                canvas.put(y + h - 1, at, cs.tee_up, style="subgraph")
+            else:
+                canvas.put(at, x, cs.tee_right, style="subgraph")
+                for c in range(x + 1, x + w - 1):
+                    canvas.put(at, c, cs.line_dotted_h, style="subgraph")
+                canvas.put(at, x + w - 1, cs.tee_left, style="subgraph")
 
-def _draw_subgraph_labels(canvas: Canvas, layout: GridLayout, cs: CharSet) -> None:
-    """Draw subgraph labels (on top of everything else)."""
+
+_Title = tuple[int, int, str]  # row, first column, text as drawn
+
+
+def _place_titles(layout: GridLayout, routed: list[RoutedEdge], cs: CharSet) -> list[_Title]:
+    """Where each subgraph's title is drawn, on the row under its top border.
+
+    The title starts two columns in from the left border. When an edge
+    crosses the row where the title would be, the title goes on the first
+    stretch of the row, between borders and lines, that holds it whole, at
+    a blank column from each line if it can, or else on the widest stretch,
+    clipped. Every line stays visible on the title row.
+    """
+    ellipsis = "." if cs.horizontal == "-" else "…"
+    rows = {sb.title_row for sb in layout.subgraph_bounds}
+    crossed: dict[int, set[int]] = {}
+    for re in routed:
+        for (x0, y0), (x1, y1) in zip(re.draw_path, re.draw_path[1:]):
+            if x0 == x1:
+                for row in rows:
+                    if min(y0, y1) <= row <= max(y0, y1):
+                        crossed.setdefault(row, set()).add(x0)
+            elif y0 in rows:
+                crossed.setdefault(y0, set()).update(range(min(x0, x1), max(x0, x1) + 1))
+
+    titles: list[_Title] = []
     for sb in layout.subgraph_bounds:
-        x, y = sb.x, sb.y
-        w, h = sb.width, sb.height
-
-        if w <= 0 or h <= 0:
+        if sb.width <= 0 or sb.height <= 0 or not sb.subgraph.label:
             continue
+        x, row = max(0, sb.x), sb.title_row
+        right = x + sb.width - 1
+        label = sb.subgraph.label
+        parts = {at for upright, at in sb.dividers if upright}
+        cuts = sorted(c for c in crossed.get(row, set()) | parts if x < c < right)
+        if not cuts:
+            titles.append((row, x + 2, truncate_to_width(label, max(sb.width - 4, 1), ellipsis)))
+            continue
+        stops = list(zip([x, *cuts], [*cuts, right]))
+        need = display_width(label)
+        spaced, touching = _stretches(stops, x, right, 1), _stretches(stops, x, right, 0)
+        whole = next((s for s in [*spaced, *touching] if s[1] >= need), None)
+        if whole is not None:
+            titles.append((row, whole[0], label))
+            continue
+        col, width = max(spaced, key=lambda s: s[1])
+        if width >= 3:
+            titles.append((row, col, truncate_to_width(label, width, ellipsis)))
+    return titles
 
-        x = max(0, x)
-        y = max(0, y)
 
-        label = _subgraph_title(sb, cs)
-        if label:
-            canvas.put_text(y + 1, x + 2, label, style="subgraph_label")
-
-
-def _subgraph_title(sb, cs: CharSet | None = None) -> str:
-    """The title as drawn: clipped when its box had to stay narrower than it."""
-    ellipsis = "." if cs is not None and cs.horizontal == "-" else "…"
-    return truncate_to_width(sb.subgraph.label, max(sb.width - 4, 1), ellipsis)
+def _stretches(stops: list[tuple[int, int]], left: int, right: int, gap: int) -> list[tuple[int, int]]:
+    """The first column and width of the text each stretch of a title row
+    holds: one blank column inside a border, *gap* blank columns beside a line."""
+    spans = []
+    for a, b in stops:
+        first = a + 2 if a == left else a + 1 + gap
+        last = b - 2 if b == right else b - 1 - gap
+        spans.append((first, last - first + 1))
+    return spans
 
 
-def _protect_subgraphs(canvas: Canvas, layout: GridLayout) -> None:
+def _protect_subgraphs(canvas: Canvas, layout: GridLayout, titles: list[_Title]) -> None:
     """Protect each subgraph's border and title, so edges only join them
     and edge labels keep off them."""
     for sb in layout.subgraph_bounds:
@@ -245,8 +371,12 @@ def _protect_subgraphs(canvas: Canvas, layout: GridLayout) -> None:
         for r in range(y + 1, bottom):
             canvas.protect(r, x)
             canvas.protect(r, right)
-        for c in range(x + 2, x + 2 + display_width(_subgraph_title(sb))):
-            canvas.protect(y + 1, c)
+        for upright, at in sb.dividers:
+            for r, c in ((r, at) for r in range(y, bottom + 1)) if upright else ((at, c) for c in range(x, right + 1)):
+                canvas.protect(r, c)
+    for row, col, title in titles:
+        for c in range(col, col + display_width(title)):
+            canvas.protect(row, c)
 
 
 def _draw_nodes(canvas: Canvas, graph: Graph, layout: GridLayout, cs: CharSet) -> None:
@@ -313,12 +443,14 @@ def _style_markdown_label(canvas: Canvas, node: Node, p: NodePlacement) -> None:
 def _draw_edges(
     canvas: Canvas, graph: Graph, layout: GridLayout, routed: list[RoutedEdge], cs: CharSet,
     rounded_edges: bool = True,
-    inline_edge_labels: bool = False,
+    inline_edge_labels: bool = True,
+    room: list[tuple[int, int]] | None = None,
 ) -> None:
     """Draw all edge lines, corners, arrows, and labels.
 
     Labels are drawn in a second pass so they aren't overwritten by
-    later edges' line segments.
+    later edges' line segments. Into *room* goes, for each label with no
+    place by its own line, where to insert how many columns to make one.
     """
     # Pass 1a: lines and corners
     for re in routed:
@@ -417,12 +549,18 @@ def _draw_edges(
 
     # Pass 2: edge labels (on top of all edge lines)
     placed_labels: list[tuple[int, int, int]] = []  # (row, col_start, col_end)
+    # Cells more than one edge draws on: no label may take them.
+    shared: set[tuple[int, int]] = set()
+    seen: set[tuple[int, int]] = set()
+    for re in routed:
+        cells = _path_cells(re.draw_path)
+        shared |= cells & seen
+        seen |= cells
+    boxes = [(p.draw_x, p.draw_x + p.draw_width - 1) for p in layout.placements.values()]
     for re in routed:
         if re.label and len(re.draw_path) >= 2:
             _draw_edge_label(
-                canvas, re, placed_labels,
-                inline=inline_edge_labels,
-                cs=cs,
+                canvas, re, placed_labels, inline=inline_edge_labels, shared=shared, room=room, boxes=boxes,
             )
 
 
@@ -574,13 +712,13 @@ _LABEL_GAP = 3
 class _LabelRules:
     """Where an edge label may go.
 
-    may_cover: the (x, y) cells a single line may write over. None lets it
-    write over any unprotected cell, cutting the edges drawn there.
+    may_cover: the (x, y) cells a single line may write over besides blank
+    ones: cells of its own edge's line that no other edge draws on.
     share_rows: a label may sit on a row that already holds another label,
     if at least _LABEL_GAP columns apart so the two never read as one.
     """
 
-    may_cover: set[tuple[int, int]] | None = None
+    may_cover: frozenset[tuple[int, int]] | set[tuple[int, int]] = frozenset()
     share_rows: bool = False
 
 
@@ -602,27 +740,23 @@ def _place_label(
     canvas: Canvas,
     row: int, col: int, lines: list[str],
     placed: list[tuple[int, int, int]],
-    may_cover: set[tuple[int, int]] | None = None,
+    may_cover: frozenset[tuple[int, int]] | set[tuple[int, int]] = frozenset(),
 ) -> bool:
     """Place a label block with its top-left at (row, col) when every
-    character of every line can be written."""
+    character of every line can be written.
+
+    A single line may write over the cells *may_cover* allows; a block of
+    lines (from <br>) only on blank cells."""
     col_end = col + _block_width(lines)
     if col < 0 or row < 0:
         return False
-    # A single line may write over unprotected cells (edge lines) that
-    # may_cover allows. A block of lines (from <br>) must not land on
-    # anything, except in the last-resort pass (may_cover None), where it
-    # crosses edge lines like a single line rather than being dropped.
-    strict = len(lines) > 1 and may_cover is not None
     for target_row in range(row, row + len(lines)):
         for target_col in range(col, col_end):
             if canvas.is_protected(target_row, target_col):
                 return False
             if canvas.get(target_row, target_col) == " ":
                 continue
-            if strict:
-                return False
-            if may_cover is not None and (target_col, target_row) not in may_cover:
+            if len(lines) > 1 or (target_col, target_row) not in may_cover:
                 return False
     # Ensure canvas is large enough for the label
     needed_w = col_end + 1
@@ -692,9 +826,6 @@ def _try_place_on_segment(
     prev_point: tuple[int, int] | None = None,
     prefer_left: bool = False,
     bias_target: bool = False,
-    inline: bool = False,
-    use_ascii: bool = False,
-    leader_char: str = "─",
     rules: _LabelRules = _LabelRules(),
 ) -> bool:
     """Try to place a label on a specific segment. Returns True if placed.
@@ -728,34 +859,6 @@ def _try_place_on_segment(
                 # Place label on the side the turn came from (inner side of the branch)
                 prefer_left = px > x1  # came from right → prefer left
 
-        if inline:
-            label = lines[0]
-            right_label = f"+-{label}" if use_ascii else f"├{leader_char}{label}"
-            left_label = f"{label}-+" if use_ascii else f"{label}{leader_char}┤"
-            sides = [
-                (mid_y, x1, [right_label]),
-                (mid_y, x1 - display_width(left_label) + 1, [left_label]),
-            ]
-            if prefer_left:
-                sides.reverse()
-
-            for row, col, anchored_label in sides:
-                if _try_place_label(
-                    canvas, row, col, anchored_label, placed_labels, rules,
-                ):
-                    return True
-            for offset in range(1, 4):
-                for row, col, anchored_label in sides:
-                    if _try_place_label(
-                        canvas, row - offset, col, anchored_label, placed_labels, rules,
-                    ):
-                        return True
-                    if _try_place_label(
-                        canvas, row + offset, col, anchored_label, placed_labels, rules,
-                    ):
-                        return True
-            return False
-
         # A block is centred on mid_y without starting on the segment's end
         # row; a single line sits on mid_y.
         top = max(lo + 1, mid_y - label_rows // 2)
@@ -782,16 +885,11 @@ def _try_place_on_segment(
         return False
 
     if y1 == y2:
-        # Horizontal segment — center inline labels on the edge, otherwise
-        # place labels above or below it.
+        # Horizontal segment: place the label above or below it.
         seg_len = abs(x2 - x1)
         if seg_len >= label_len + 2:
             mid = (min(x1, x2) + max(x1, x2)) // 2
             start = mid - label_len // 2
-            if inline:
-                return _try_place_label(
-                    canvas, y1, start, lines, placed_labels, rules,
-                )
             if _try_place_label(canvas, y1 - label_rows, start, lines, placed_labels, rules):
                 return True
             if _try_place_label(canvas, y1 + 1, start, lines, placed_labels, rules):
@@ -808,7 +906,7 @@ def _place_past_turn(
     """Place a label too long for any run of its edge over or under a
     horizontal run, from the run's end on past its turn, on blank cells."""
     width = _block_width(lines)
-    rules = _LabelRules(may_cover=set(), share_rows=True)
+    rules = _LabelRules(share_rows=True)
     for i in order:
         (x1, y1), (x2, y2) = path[i], path[i + 1]
         if y1 != y2 or x1 == x2:
@@ -846,28 +944,91 @@ def _place_across_own_line(
     return False
 
 
+def _place_in_own_line(
+    canvas: Canvas, re: RoutedEdge, order: list[int], lines: list[str],
+    placed_labels: list[tuple[int, int, int]], shared: set[tuple[int, int]],
+) -> bool:
+    """Write the label into a gap of its own line, so the line breaks for
+    it and runs on at both ends: ``──yes──►`` across, the label centred on
+    the line down. It keeps off the line's corners and arrowheads and off
+    cells other edges also use, keeps a line cell on each side, and down
+    a line a blank cell either side. A label of several lines goes only
+    into an up-and-down line.
+    """
+    path = re.draw_path
+    width = _block_width(lines)
+    keep = shared | _arrow_cells(re) | set(path)
+    rules = _LabelRules(may_cover=_path_cells(path) - keep, share_rows=True)
+    block = [
+        " " * ((width - display_width(line)) // 2) + line
+        + " " * (width - display_width(line) - (width - display_width(line)) // 2)
+        for line in lines
+    ]
+    for i in order:
+        (x1, y1), (x2, y2) = path[i], path[i + 1]
+        if x1 == x2:
+            lo, hi = min(y1, y2), max(y1, y2)
+            # A line cell must show on each side; an arrowhead counts.
+            first, last = lo + 2, hi - 1 - len(lines)
+            mid = (lo + hi - len(lines) + 1) // 2
+            spots = [(row, x1 - width // 2) for row in sorted(range(first, last + 1), key=lambda r: abs(r - mid))]
+        elif len(lines) == 1:
+            lo, hi = min(x1, x2), max(x1, x2)
+            first, last = lo + 2, hi - 1 - width
+            mid = (lo + hi - width + 1) // 2
+            spots = [(y1, col) for col in sorted(range(first, last + 1), key=lambda c: abs(c - mid))]
+        else:
+            continue
+        for row, col in spots:
+            if x1 == x2:
+                step = (0, 1 if y2 > y1 else -1)
+                start, end = (x1, row), (x1, row + len(lines) - 1)
+                # Blank on both sides, so it reads as no neighbour's text.
+                clear = all(
+                    canvas.get(r, c) == " "
+                    for r in range(row, row + len(lines)) for c in (col - 1, col + width)
+                )
+            else:
+                step = (1 if x2 > x1 else -1, 0)
+                start, end = (col, row), (col + width - 1, row)
+                clear = True
+            if step[0] + step[1] < 0:
+                start, end = end, start
+            ahead = (end[0] + step[0], end[1] + step[1])
+            behind = (start[0] - step[0], start[1] - step[1])
+            beyond = (behind[0] - step[0], behind[1] - step[1])
+            # Toward the target its own line or arrowhead follows. Toward
+            # the source a line it shares will do, as below a junction,
+            # but not one that only crosses it there.
+            ends_clear = ahead not in shared and (behind not in shared or beyond in shared)
+            if clear and ends_clear and _try_place_label(canvas, row, col, block, placed_labels, rules):
+                return True
+    return False
+
+
 def _draw_edge_label(
     canvas: Canvas, re: RoutedEdge,
     placed_labels: list[tuple[int, int, int]],
     *,
     inline: bool = False,
-    cs: CharSet = UNICODE,
+    shared: set[tuple[int, int]] = frozenset(),
+    room: list[tuple[int, int]] | None = None,
+    boxes: list[tuple[int, int]] = (),
 ) -> None:
     """Draw an edge label on the best segment of the path.
 
     Prefers segments after the last turn (the unique part of the edge path)
     so labels appear on the branch, not on a shared trunk.
     Uses collision detection to avoid overlapping previously placed labels.
+    *inline* puts the label in a gap of its own line first; *shared* are
+    the cells other edges also draw on, which it must leave alone. A label
+    with no place by its line adds to *room* the columns that would make
+    one, clear of *boxes* (each a box's first and last column).
     """
     if not re.label:
         return
     lines = re.label.split("\n")
-    inline = inline and len(lines) == 1
-
     path = re.draw_path
-    leader_char = _edge_line_chars(
-        re.edge.style, cs,
-    )[0]
 
     # Build segment list ordered by preference: post-turn segments first,
     # then remaining segments in reverse order (end segments are more unique)
@@ -879,7 +1040,10 @@ def _draw_edge_label(
     preferred: list[int] = []
     remaining: list[int] = []
 
-    if last_turn >= 0:
+    if re.edge.is_self_reference:
+        # A loop's label goes in its run out, clear of its arrowhead.
+        remaining = list(range(n_segs))
+    elif last_turn >= 0:
         # Segments after the last turn (unique to this edge)
         for i in range(last_turn, n_segs):
             preferred.append(i)
@@ -895,23 +1059,15 @@ def _draw_edge_label(
     # so the label doesn't land on the same row as sibling edges' turns
     is_straight = last_turn < 0
 
-    # Try preferred segments first, then remaining. A spot that covers
-    # another edge's line cuts that edge, so take one only when no clean
-    # spot exists, even on a row another label already uses or over a run
-    # shorter than the label.
-    own = _path_cells(path)
-    for rules in (
-        _LabelRules(may_cover=own),
-        _LabelRules(may_cover=own, share_rows=True),
-        _LabelRules(),
-    ):
-        if rules.may_cover is None and (
-            _place_past_turn(canvas, path, preferred + remaining, lines, placed_labels)
-            or _place_across_own_line(
-                canvas, path, preferred + remaining, lines, placed_labels, own - _arrow_cells(re),
-            )
-        ):
-            return
+    if inline and _place_in_own_line(canvas, re, preferred + remaining, lines, placed_labels, shared):
+        return
+
+    # Beside its own line on blank cells, or over cells only its own line
+    # takes, short of its arrowheads; then past a turn, then across its own
+    # line. A label never covers another edge, so the last resort is the
+    # nearest blank room.
+    own = _path_cells(path) - shared - _arrow_cells(re)
+    for rules in (_LabelRules(may_cover=own), _LabelRules(may_cover=own, share_rows=True)):
         for i in preferred + remaining:
             x1, y1 = path[i]
             x2, y2 = path[i + 1]
@@ -921,33 +1077,165 @@ def _draw_edge_label(
                 prev_point=prev,
                 prefer_left=is_straight,
                 bias_target=is_straight,
-                inline=inline,
-                use_ascii=cs is ASCII,
-                leader_char=leader_char,
                 rules=rules,
             ):
                 return
-
-    if inline:
-        _draw_edge_label(
-            canvas, re, placed_labels,
-            inline=False,
-            cs=cs,
-        )
+    if _place_past_turn(canvas, path, preferred + remaining, lines, placed_labels) or _place_across_own_line(
+        canvas, path, preferred + remaining, lines, placed_labels, own,
+    ):
         return
+    for block in _wrappings(lines):
+        if _place_against_own_line(canvas, path, preferred + remaining, block, placed_labels):
+            return
+    if room is not None:
+        cut = _room_beside_line(canvas, path, preferred + remaining, lines, boxes)
+        if cut is not None:
+            room.append(cut)
+    _place_on_blank_cells(canvas, path, lines, placed_labels)
 
-    # Force place by the middle of the path's middle segment: right of it,
-    # centred on it or left of it, a few rows up or down when a box or
-    # border is in the way.
+
+def _room_beside_line(
+    canvas: Canvas, path: list[tuple[int, int]], order: list[int], lines: list[str],
+    boxes: list[tuple[int, int]],
+) -> tuple[int, int] | None:
+    """Where to insert how many blank columns, fewest first, so that the
+    label, broken at words if need be, fits against one of its edge's runs
+    as ``_place_against_own_line`` puts it: (column, count).
+
+    The columns go in between the run and what stops the label on that
+    side, at a column no box straddles.
+    """
+    best: tuple[int, int] | None = None
+
+    def blank(rows: range, col: int) -> bool:
+        return all(canvas.get(r, col) == " " for r in rows)
+
+    def consider(need: int, have: int, lo: int, hi: int) -> None:
+        # The columns go in at the first of lo..hi that no box straddles.
+        nonlocal best
+        k = need - have
+        if k <= 0 or (best is not None and k >= best[1]):
+            return
+        x = next((x for x in range(lo, hi + 1) if not any(b0 < x <= b1 for b0, b1 in boxes)), None)
+        if x is not None:
+            best = (x, k)
+
+    for block in _wrappings(lines):
+        width, height = _block_width(block), len(block)
+        for i in order:
+            (x1, y1), (x2, y2) = path[i], path[i + 1]
+            if y1 == y2:
+                lo, hi = min(x1, x2) + 1, max(x1, x2) - 1
+                for rows in (range(y1 - height, y1), range(y1 + 1, y1 + 1 + height)):
+                    if rows.start < 0:
+                        continue
+                    col = lo
+                    while col <= hi:
+                        if not blank(rows, col):
+                            col += 1
+                            continue
+                        start, end = col, col
+                        while start > 0 and blank(rows, start - 1):
+                            start -= 1
+                        while end + 1 < canvas.width and blank(rows, end + 1):
+                            end += 1
+                        # A blank cell on each side; past the left edge counts as one.
+                        consider(width + (start > 0) + 1, end - start + 1, start, end + 1)
+                        col = end + 2
+            else:
+                lo, hi = min(y1, y2) + 1, max(y1, y2) - 1
+                for top in range(max(lo - height + 1, 0), hi + 1):
+                    rows = range(top, top + height)
+                    left = x1 - 1
+                    while left >= 0 and blank(rows, left):
+                        left -= 1
+                    consider(width + (left >= 0), x1 - 1 - left, left + 1, x1)
+                    right = x1 + 1
+                    while right < canvas.width and blank(rows, right):
+                        right += 1
+                    if right < canvas.width:
+                        consider(width + 1, right - x1 - 1, x1 + 1, right)
+    return best
+
+
+def _wrappings(lines: list[str]) -> list[list[str]]:
+    """The label as it is, then broken at word breaks into two and three
+    rows, each as narrow as its words allow."""
+    blocks = [lines]
+    if len(lines) != 1:
+        return blocks
+    words = lines[0].split()
+    for rows in (2, 3):
+        if len(words) < rows:
+            break
+        cuts = itertools.combinations(range(1, len(words)), rows - 1)
+        best = min(
+            ([" ".join(words[a:b]) for a, b in zip((0, *cut), (*cut, len(words)))] for cut in cuts),
+            key=_block_width,
+        )
+        blocks.append(best)
+    return blocks
+
+
+def _place_against_own_line(
+    canvas: Canvas, path: list[tuple[int, int]], order: list[int],
+    lines: list[str], placed_labels: list[tuple[int, int, int]],
+) -> bool:
+    """Place a label on blank cells that touch one of its edge's runs:
+    above or below a run across, centred, or left or right of a run down,
+    each row against the line; nearest the run's middle first. Each row
+    ends on a blank cell or its own line, so it does not read as part of a
+    box or another line."""
+    width, height = _block_width(lines), len(lines)
+    rules = _LabelRules(share_rows=True)
+    own = _path_cells(path)
+
+    def padded(line: str, left: int) -> str:
+        return " " * left + line + " " * (width - display_width(line) - left)
+
+    centred = [padded(line, (width - display_width(line)) // 2) for line in lines]
+    flush_right = [padded(line, width - display_width(line)) for line in lines]
+
+    def apart(row: int, col: int) -> bool:
+        return all(
+            canvas.get(r, c) == " " or (c, r) in own
+            for r in range(row, row + height) for c in (col - 1, col + width)
+        )
+
+    for i in order:
+        (x1, y1), (x2, y2) = path[i], path[i + 1]
+        if y1 == y2:
+            lo, hi = min(x1, x2) + 1, max(x1, x2) - 1
+            mid = (lo + hi - width + 1) // 2
+            cols = sorted(range(lo - width + 1, hi + 1), key=lambda c: abs(c - mid))
+            spots = [(row, col, centred) for col in cols for row in (y1 - height, y1 + 1)]
+        else:
+            lo, hi = min(y1, y2) + 1, max(y1, y2) - 1
+            mid = (lo + hi - height + 1) // 2
+            rows = sorted(range(lo - height + 1, hi + 1), key=lambda r: abs(r - mid))
+            spots = [spot for row in rows for spot in ((row, x1 + 1, lines), (row, x1 - width, flush_right))]
+        for row, col, block in spots:
+            if apart(row, col) and _try_place_label(canvas, row, col, block, placed_labels, rules):
+                return True
+    return False
+
+
+def _place_on_blank_cells(
+    canvas: Canvas, path: list[tuple[int, int]], lines: list[str],
+    placed_labels: list[tuple[int, int, int]],
+) -> None:
+    """Place a label on the blank cells nearest the middle of its edge's
+    middle segment, or past the right edge of the drawing on that row."""
     (x1, y1), (x2, y2) = path[len(path) // 2 - 1], path[len(path) // 2]
     mx, my = (x1 + x2) // 2, (y1 + y2) // 2
     width = _block_width(lines)
-    top = my - len(lines)
     rules = _LabelRules(share_rows=True)
-    for offset in (0, -1, 1, -2, 2, -3, 3):
-        for col in (mx + 1, mx - width // 2, mx - width):
-            if _try_place_label(canvas, top + offset, col, lines, placed_labels, rules):
-                return
+    for reach in range(1, 9):
+        for dy in sorted(range(-reach, reach + 1), key=abs):
+            for col in (mx + 1, mx - width // 2, mx - width, mx + reach, mx - width - reach):
+                if _try_place_label(canvas, my + dy - len(lines) // 2, col, lines, placed_labels, rules):
+                    return
+    _try_place_label(canvas, max(0, my - len(lines) // 2), canvas.width + 1, lines, placed_labels, rules)
 
 
 def _arrow_cells(re: RoutedEdge) -> set[tuple[int, int]]:
@@ -1012,10 +1300,14 @@ def _place_notes(graph: Graph, layout: GridLayout, routed: list[RoutedEdge]) -> 
         y = p.draw_y + (p.draw_height - h) // 2
         # Shifts that keep the note level with part of its box
         shifts = [0] + [s for d in range(1, (p.draw_height + h + 1) // 2) for s in (-d, d)]
-        spot = next((
-            (x, y + s) for avoid_edges in (True, False) for s in shifts
-            if clear(x, y + s, w, h, avoid_edges)
-        ), None)
+        spot = next(((x, y + s) for s in shifts if clear(x, y + s, w, h, True)), None)
+        if spot is None:
+            # Past the lines beside it on its rows, before covering one.
+            step = 1 if right else -1
+            far = x + step * (layout.canvas_width + w)
+            spot = next(((c, y) for c in range(x, far, step) if clear(c, y, w, h, True)), None)
+        if spot is None:
+            spot = next(((x, y + s) for s in shifts if clear(x, y + s, w, h, False)), None)
         if spot is None:
             # Past every box, note and subgraph on the note's rows
             rects = [

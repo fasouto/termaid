@@ -8,11 +8,17 @@ through a reserved slot in each layer it crosses. Inside the gap between
 two layers each sideways jog gets its own track, and a label that cannot
 ride on its own jog gets a label row (TB) or sits on the line into its box
 (LR), with the layout widened when it would otherwise run into a line.
+
+Boxes can sit in groups, nested in each other, each drawn as a titled
+frame. A group's boxes stay next to each other in every layer it spans and
+its frame stands at one place across those layers, so no other box falls
+inside it; the gaps between layers hold rows (TB) or columns (LR) of their
+own for the frame borders, apart from the jog tracks and labels.
 """
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from ..utils import display_width
 
@@ -28,6 +34,26 @@ class Link:
     label: str = ""
     card_a: str = ""       # text drawn beside the a end
     card_b: str = ""
+
+
+@dataclass
+class Group:
+    """Boxes drawn inside one frame. A link end may name a group's id: the
+    line then ends at the group's frame."""
+    id: str
+    title: str
+    members: list[str] = field(default_factory=list)   # boxes directly inside
+    groups: list["Group"] = field(default_factory=list)
+
+
+@dataclass
+class Frame:
+    id: str
+    title: str
+    top: int
+    left: int
+    bottom: int
+    right: int
 
 
 @dataclass
@@ -54,6 +80,41 @@ class Layout:
     width: int
     height: int
     routes: list[Route | None] = field(default_factory=list)
+    frames: list[Frame] = field(default_factory=list)
+
+
+@dataclass
+class _Tree:
+    """The groups in pre-order, each with the groups it is in and itself
+    (``paths``), and for each item the groups it is in, outermost first."""
+    groups: list[Group]
+    paths: list[tuple[int, ...]]
+    chain: dict[str, tuple[int, ...]]
+
+
+def _tree(groups: list[Group], sizes: dict[str, tuple[int, int]]) -> _Tree:
+    """A box listed in two groups is in the first."""
+    flat: list[Group] = []
+    paths: list[tuple[int, ...]] = []
+    chain: dict[str, tuple[int, ...]] = {}
+    stack = [(g, ()) for g in reversed(groups)]
+    while stack:
+        g, up = stack.pop()
+        i = len(flat)
+        flat.append(g)
+        paths.append(up + (i,))
+        for m in g.members:
+            if m in sizes and m not in chain:
+                chain[m] = paths[i]
+        stack.extend((c, paths[i]) for c in reversed(g.groups))
+    return _Tree(flat, paths, chain)
+
+
+def _common(a: tuple[int, ...], b: tuple[int, ...]) -> tuple[int, ...]:
+    n = 0
+    while n < len(a) and n < len(b) and a[n] == b[n]:
+        n += 1
+    return a[:n]
 
 
 # ── layering ──────────────────────────────────────────────────────
@@ -157,10 +218,16 @@ def _crossings(segs: list[tuple[str, str, int]], pos: dict[str, int]) -> int:
     return count
 
 
-def _order(layers: list[list[str]], segs: list[list[tuple[str, str, int]]]) -> list[list[str]]:
+def _order(
+    layers: list[list[str]],
+    segs: list[list[tuple[str, str, int]]],
+    chain: dict[str, tuple[int, ...]] | None = None,
+) -> list[list[str]]:
     """Reorder each layer by the mean position of its neighbours to cut crossings.
 
     Keeps the best of a few up and down sweeps, the starting order on a tie.
+    With ``chain``, the groups each item is in, a sorted layer has each
+    group's items put back together, and the result once more at the end.
     """
     def positions(ls: list[list[str]]) -> dict[str, int]:
         return {item: p for layer in ls for p, item in enumerate(layer)}
@@ -174,6 +241,7 @@ def _order(layers: list[list[str]], segs: list[list[tuple[str, str, int]]]) -> l
     for sweep in range(4):
         down = sweep % 2 == 0
         pos = positions(current)
+        key = _group_keys(chain, pos) if chain else {}
         order = range(1, len(current)) if down else range(len(current) - 2, -1, -1)
         for k in order:
             near: dict[str, list[int]] = {}
@@ -184,12 +252,39 @@ def _order(layers: list[list[str]], segs: list[list[tuple[str, str, int]]]) -> l
                      for p, it in enumerate(current[k])]
             current[k] = [it for _, _, it in sorted(keyed)]
             pos.update({it: p for p, it in enumerate(current[k])})
+            if chain:
+                current[k] = _together(current[k], pos, chain, key)
+                pos.update({it: p for p, it in enumerate(current[k])})
         count = total(current)
         if count < best_count:
             best, best_count = [list(layer) for layer in current], count
         if best_count == 0:
             break
+    if chain:
+        pos = positions(best)
+        key = _group_keys(chain, pos)
+        best = [_together(layer, pos, chain, key) for layer in best]
     return best
+
+
+def _group_keys(chain: dict[str, tuple[int, ...]], pos: dict[str, int]) -> dict[int, float]:
+    """Each group's mean item position over all layers."""
+    total: dict[int, float] = {}
+    count: dict[int, int] = {}
+    for item, ch in chain.items():
+        p = pos[item]
+        for g in ch:
+            total[g] = total.get(g, 0) + p
+            count[g] = count.get(g, 0) + 1
+    return {g: total[g] / count[g] for g in total}
+
+
+def _together(layer: list[str], pos: dict[str, int], chain: dict[str, tuple[int, ...]], key: dict[int, float]) -> list[str]:
+    """A layer sorted so each group's items sit together, groups ordered by
+    ``key``: one order for every layer, so frames side by side never meet."""
+    def path(item: str):
+        return tuple((key[g], g) for g in chain.get(item, ())) + ((pos[item], -1),)
+    return sorted(layer, key=path)
 
 
 # ── shared building blocks ────────────────────────────────────────
@@ -201,7 +296,7 @@ class _Chain:
     upper_is_a: bool
 
 
-def _build(names: list[str], links: list[Link]):
+def _build(names: list[str], links: list[Link], tree: _Tree | None = None):
     layer, edges = _layering(names, links)
     depth = max(layer.values(), default=0) + 1
     layers: list[list[str]] = [[] for _ in range(depth)]
@@ -240,14 +335,39 @@ def _build(names: list[str], links: list[Link]):
         items.append(v)
         chains.append(_Chain(i, items, links[i].a == u))
 
+    if tree:
+        _group_items(tree, chains, layer, hint)
     for item in sorted(layer, key=hint.__getitem__):
         layers[layer[item]].append(item)
     segs: list[list[tuple[str, str, int]]] = [[] for _ in range(max(depth - 1, 0))]
     for ch in chains:
         for j in range(len(ch.items) - 1):
             segs[layer[ch.items[j]]].append((ch.items[j], ch.items[j + 1], ch.link))
-    layers = _order(layers, segs)
+    layers = _order(layers, segs, tree.chain if tree else None)
     return layers, segs, chains
+
+
+def _group_items(tree: _Tree, chains: list[_Chain], layer: dict[str, int], hint: dict[str, float]) -> None:
+    """Put each line's pass-through slots in the innermost group holding
+    both its ends, and give a group an empty slot in each layer it spans
+    but has nothing in, so that no other box can take its place there."""
+    chain = tree.chain
+    for ch in chains:
+        inner = _common(chain.get(ch.items[0], ()), chain.get(ch.items[-1], ()))
+        if inner:
+            for d in ch.items[1:-1]:
+                chain[d] = inner
+    covered: dict[int, set[int]] = {}
+    for item, k in layer.items():
+        for g in chain.get(item, ()):
+            covered.setdefault(g, set()).add(k)
+    for g, ks in covered.items():
+        for k in range(min(ks), max(ks) + 1):
+            if k not in ks:
+                slot = f"{_DUMMY}g{g}:{k}"
+                layer[slot] = k
+                chain[slot] = tree.paths[g]
+                hint[slot] = len(hint)
 
 
 def _ports(
@@ -345,7 +465,9 @@ def _assign_tracks(
     gap: a run entering inside another must take an earlier track and one
     leaving inside it a later track, or it would cut through that run. A
     run entering where another leaves must take an earlier track too, or
-    the two would share the row (column) between their tracks. Returns
+    the two would share the row (column) between their tracks; that rule
+    wins over the crossing rules, since a crossing there cannot be avoided
+    but a shared stretch of line can. Returns
     {key: track_index}.
     """
     keys = sorted(intervals, key=lambda k: intervals[k])
@@ -363,7 +485,7 @@ def _assign_tracks(
                 if j != i:
                     after[i].add(j)
             for _, j in by_entry[bisect_right(entries, low):bisect_left(entries, high)]:
-                if j != i and not low < ends[j][1] < high:
+                if j != i and not low < ends[j][1] < high and ends[j][1] != ends[i][0]:
                     after[i].add(j)
             for _, j in by_leave[bisect_right(leaves, low):bisect_left(leaves, high)]:
                 if j != i and not low < ends[j][0] < high and ends[j][0] != exit_i:
@@ -402,6 +524,184 @@ def _assign_tracks(
     return result
 
 
+def _place_across(
+    layers: list[list[str]],
+    extent: dict[str, int],
+    sep,
+    trailing,
+    tree: _Tree | None,
+    title_room: bool,
+) -> tuple[dict[str, int], dict[int, tuple[int, int]], int]:
+    """Place the items of each layer side by side, each layer centred.
+
+    ``sep(left, right)`` is the room between two neighbours, None standing
+    for a frame, and ``trailing(item)`` the room after the last. A group
+    takes one slot in each layer it spans, as wide as its widest layer plus
+    its border and a blank on each side, and that slot stands at one place
+    in all those layers: where it starts later in one layer, it and what
+    follows it move over in the others. Returns ({item: offset}, {group:
+    (first, last) cell of its frame}, total width).
+    """
+    if not tree:
+        offset: dict[str, int] = {}
+        ends = []
+        for layer in layers:
+            x = MARGIN
+            for p, item in enumerate(layer):
+                offset[item] = x
+                x += extent[item] + (sep(item, layer[p + 1]) if p + 1 < len(layer) else trailing(item))
+            ends.append(x)
+        width = max(ends, default=MARGIN) - MARGIN
+        for layer, end in zip(layers, ends):
+            shift = (width + MARGIN - end) // 2
+            for item in layer:
+                offset[item] += shift
+        return offset, {}, width
+    chain = tree.chain
+
+    def place(rows: list[tuple[int, list[str]]], depth: int, group: int):
+        slotted: list[list[tuple[str | int, list[str]]]] = []
+        inner: dict[int, list[tuple[int, list[str]]]] = {}
+        for k, items in rows:
+            slots: list[tuple[str | int, list[str]]] = []
+            for it in items:
+                ch = chain.get(it, ())
+                c: str | int = ch[depth] if len(ch) > depth else it
+                if isinstance(c, int) and slots and slots[-1][0] == c:
+                    slots[-1][1].append(it)
+                else:
+                    slots.append((c, [it]))
+                    if isinstance(c, int):
+                        inner.setdefault(c, []).append((k, slots[-1][1]))
+            slotted.append(slots)
+        placed = {g: place(r, depth + 1, g) for g, r in inner.items()}
+
+        def size(c) -> int:
+            return placed[c][0] if isinstance(c, int) else extent[c]
+
+        xs: list[list[int]] = []
+        ends: list[int] = []
+        for slots in slotted:
+            x, row_x = 0, []
+            for p, (c, _) in enumerate(slots):
+                row_x.append(x)
+                x += size(c)
+                if p + 1 < len(slots):
+                    nxt = slots[p + 1][0]
+                    x += sep(None if isinstance(c, int) else c, None if isinstance(nxt, int) else nxt)
+                elif not isinstance(c, int):
+                    x += trailing(c)
+            xs.append(row_x)
+            ends.append(x)
+        where: dict[int, list[tuple[int, int]]] = {}
+        for j, slots in enumerate(slotted):
+            for p, (c, _) in enumerate(slots):
+                if isinstance(c, int):
+                    where.setdefault(c, []).append((j, p))
+        moved = True
+        while moved:
+            moved = False
+            for g, spots in where.items():
+                at = max(xs[j][p] for j, p in spots)
+                for j, p in spots:
+                    d = at - xs[j][p]
+                    if d:
+                        xs[j][p:] = [x + d for x in xs[j][p:]]
+                        ends[j] += d
+                        moved = True
+        # Centre each layer, or each run of layers a group ties together.
+        width = max(ends, default=0)
+        tied = list(range(len(xs)))
+
+        def root(j: int) -> int:
+            while tied[j] != j:
+                tied[j] = tied[tied[j]]
+                j = tied[j]
+            return j
+        for spots in where.values():
+            for j, _ in spots[1:]:
+                tied[root(j)] = root(spots[0][0])
+        reach: dict[int, int] = {}
+        for j in range(len(xs)):
+            reach[root(j)] = max(reach.get(root(j), 0), ends[j])
+        for j, row_x in enumerate(xs):
+            shift = (width - reach[root(j)]) // 2
+            xs[j] = [x + shift for x in row_x]
+        rel: dict[str, int] = {}
+        frames: dict[int, tuple[int, int]] = {}
+        for j, slots in enumerate(slotted):
+            for p, (c, _) in enumerate(slots):
+                if not isinstance(c, int):
+                    rel[c] = xs[j][p]
+        for g, spots in where.items():
+            j, p = spots[0]
+            at = xs[j][p]
+            w, g_rel, g_frames = placed[g]
+            for it, x in g_rel.items():
+                rel[it] = at + x
+            for h, (lo, hi) in g_frames.items():
+                frames[h] = (at + lo, at + hi)
+            frames[g] = (at, at + w - 1)
+        if group < 0:
+            return width, rel, frames
+        # A frame: border and blank on each side, and room for its title
+        # where the title runs across the layers.
+        full = max(width + 4, display_width(tree.groups[group].title) + 6 if title_room else 0)
+        off = 2 + (full - 4 - width) // 2
+        return (full, {it: x + off for it, x in rel.items()},
+                {h: (lo + off, hi + off) for h, (lo, hi) in frames.items()})
+
+    width, rel, frames = place(list(enumerate(layers)), 0, -1)
+    return ({it: x + MARGIN for it, x in rel.items()},
+            {g: (lo + MARGIN, hi + MARGIN) for g, (lo, hi) in frames.items()}, width)
+
+
+@dataclass
+class _Spans:
+    first: dict[int, int]       # group: its first layer
+    last: dict[int, int]
+    nest_top: dict[int, int]    # group: frames inside it that open on its first layer too, nested
+    nest_bot: dict[int, int]
+    above: list[int]            # layer: frame borders that open before it
+    below: list[int]            # layer: frame borders that close after it
+    entered: set[int]           # groups a line enters from before their first layer
+    left: set[int]              # groups a line leaves after their last layer
+
+
+def _spans(layers: list[list[str]], segs, tree: _Tree | None) -> _Spans:
+    if not tree:
+        return _Spans({}, {}, {}, {}, [0] * len(layers), [0] * len(layers), set(), set())
+    first: dict[int, int] = {}
+    last: dict[int, int] = {}
+    entered: set[int] = set()
+    left: set[int] = set()
+    chain = tree.chain
+    for k, layer in enumerate(layers):
+        for item in layer:
+            for g in chain.get(item, ()):
+                first.setdefault(g, k)
+                last[g] = k
+    for k, boundary in enumerate(segs):
+        for u, l, _ in boundary:
+            left.update(g for g in chain.get(u, ()) if last[g] == k)
+            entered.update(g for g in chain.get(l, ()) if first[g] == k + 1)
+    nest_top = {g: 0 for g in first}
+    nest_bot = {g: 0 for g in first}
+    for g in sorted(first, reverse=True):
+        if len(tree.paths[g]) > 1:
+            up = tree.paths[g][-2]
+            if first[g] == first[up]:
+                nest_top[up] = max(nest_top[up], nest_top[g] + 1)
+            if last[g] == last[up]:
+                nest_bot[up] = max(nest_bot[up], nest_bot[g] + 1)
+    above = [0] * len(layers)
+    below = [0] * len(layers)
+    for g in first:
+        above[first[g]] = max(above[first[g]], nest_top[g] + 1)
+        below[last[g]] = max(below[last[g]], nest_bot[g] + 1)
+    return _Spans(first, last, nest_top, nest_bot, above, below, entered, left)
+
+
 def _loop_room(link: Link) -> int:
     """Columns a self-loop's run needs between the box and its far side."""
     return display_width(link.card_a) + display_width(link.card_b) + 4
@@ -417,9 +717,9 @@ def _self_loops(names: set[str], links: list[Link]) -> dict[str, list[int]]:
 
 # ── top to bottom ─────────────────────────────────────────────────
 
-def _layout_tb(sizes: dict[str, tuple[int, int]], links: list[Link], gap: int) -> Layout:
+def _layout_tb(sizes: dict[str, tuple[int, int]], links: list[Link], gap: int, tree: _Tree | None = None) -> Layout:
     names = list(sizes)
-    layers, segs, chains = _build(names, links)
+    layers, segs, chains = _build(names, links, tree)
     loops = _self_loops(set(names), links)
     sizes = dict(sizes)
     for node, idxs in loops.items():
@@ -436,31 +736,18 @@ def _layout_tb(sizes: dict[str, tuple[int, int]], links: list[Link], gap: int) -
         far = max(_loop_room(links[i]) for i in idxs)
         extra[node] = far + max(display_width(links[i].label) + 3 for i in idxs) + 1
 
-    def sep(left: str, right: str) -> int:
-        base = gap if left in sizes and right in sizes else 2
+    reach = _spans(layers, segs, tree)
+
+    def sep(left: str | None, right: str | None) -> int:
+        base = gap if (left is None or left in sizes) and (right is None or right in sizes) else 2
         return max(base, extra.get(left, 0))
 
     for _attempt in range(3):
         sizes = _fit_ends(asked, segs, links, 0, wide)
         width_of = {item: (sizes[item][0] if item in sizes else 1) for layer in layers for item in layer}
         ports = _ports(sizes, layers, segs, links, width_of, 4, True, wide)
-        x_of: dict[str, int] = {}
-        widths = []
-        for layer in layers:
-            x = MARGIN
-            for p, item in enumerate(layer):
-                x_of[item] = x
-                x += width_of[item]
-                if p + 1 < len(layer):
-                    x += sep(item, layer[p + 1])
-                else:
-                    x += extra.get(item, 0)
-            widths.append(x - MARGIN)
-        canvas_w = max(widths, default=0) + 2 * MARGIN
-        for layer, w in zip(layers, widths):
-            shift = (canvas_w - 2 * MARGIN - w) // 2
-            for item in layer:
-                x_of[item] += shift
+        x_of, frame_x, inner_w = _place_across(layers, width_of, sep, lambda item: extra.get(item, 0), tree, True)
+        canvas_w = inner_w + 2 * MARGIN
 
         def col(item: str, link: int, face: str) -> int:
             if item not in sizes:
@@ -474,30 +761,49 @@ def _layout_tb(sizes: dict[str, tuple[int, int]], links: list[Link], gap: int) -
             runs = {i: (min(g[0], g[1]), max(g[0], g[1])) for i, g in geo.items() if g[0] != g[1]}
             geos.append(geo)
             tracks_of.append(_assign_tracks(runs, {i: (g[0], g[1]) for i, g in geo.items()}))
-        labels, upper_rows, lower_rows, need, wider = _place_labels(links, chains, geos, tracks_of, gap)
+        # A label must not cover the side of a frame standing in the gap.
+        walls: list[list[int]] = [[] for _ in segs]
+        for g, a in reach.first.items():
+            for k in range(max(a - 1, 0), min(reach.last[g] + 1, len(segs))):
+                walls[k] += frame_x[g]
+        labels, upper_rows, lower_rows, need, wider = _place_labels(links, chains, geos, tracks_of, gap, walls)
         wider = {face: sp for face, sp in wider.items() if sp > wide.get(face, 0)}
         if not need and not wider:
             break
         for item, more in need.items():
-            extra[item] = sep(item, next_of[item]) + more
+            extra[item] = sep(item, next_of.get(item)) + more
         wide.update(wider)
 
     # Rows: a gap holds the label rows beside lines leaving the box above,
     # the jog tracks, then the label rows beside lines entering the box below.
+    # Frame borders take rows of their own: those closing below a layer
+    # come after the row under it, those opening above a layer before the
+    # row over it, those two rows holding the cardinalities of lines out of
+    # the frame; a blank row parts them from jogs and label rows.
+    above, below = reach.above, reach.below
     layer_h = [max((sizes[it][1] for it in layer if it in sizes), default=1) for layer in layers]
     tops: list[int] = []
     first_track: list[int] = []
     first_lower: list[int] = []
-    row = MARGIN
+    row = MARGIN + (above[0] if layers else 0)
     for k in range(len(layers)):
         tops.append(row)
         row += layer_h[k]
         if k < len(segs):
             n_tracks = max(tracks_of[k].values(), default=-1) + 1
-            first_track.append(row + 1 + upper_rows[k])
-            first_lower.append(row + 1 + upper_rows[k] + n_tracks)
-            row += max(gap, upper_rows[k] + n_tracks + lower_rows[k] + 2)
-    canvas_h = tops[-1] + layer_h[-1] + MARGIN if layers else 1
+            close = below[k] + (1 if below[k] and upper_rows[k] + n_tracks else 0)
+            open_ = above[k + 1] + (1 if above[k + 1] and n_tracks + lower_rows[k] else 0)
+            first_track.append(row + 1 + close + upper_rows[k])
+            first_lower.append(row + 1 + close + upper_rows[k] + n_tracks)
+            row += max(gap, upper_rows[k] + n_tracks + lower_rows[k] + 2 + close + open_)
+            below[k] = close
+    canvas_h = tops[-1] + layer_h[-1] + below[-1] + MARGIN if layers else 1
+    frames = []
+    for g, a in sorted(reach.first.items()):
+        b = reach.last[g]
+        top = tops[a] - 1 - reach.nest_top[g] - (g in reach.entered)
+        bottom = tops[b] + layer_h[b] + reach.nest_bot[g] + (g in reach.left)
+        frames.append(Frame(tree.groups[g].id, tree.groups[g].title, top, frame_x[g][0], bottom, frame_x[g][1]))
 
     positions: dict[str, tuple[int, int]] = {}
     for k, layer in enumerate(layers):
@@ -528,7 +834,7 @@ def _layout_tb(sizes: dict[str, tuple[int, int]], links: list[Link], gap: int) -
             elif where == "lower":
                 r += first_lower[k]
             elif where == "upper":
-                r += tops[k] + layer_h[k] + 1
+                r += tops[k] + layer_h[k] + 1 + below[k]
             elif where == "start":
                 r = tops[k] + layer_h[k]
             else:
@@ -557,10 +863,10 @@ def _layout_tb(sizes: dict[str, tuple[int, int]], links: list[Link], gap: int) -
         if r is None:
             continue
         canvas_w = max(canvas_w, max(c for _, c in r.points) + 1 + MARGIN)
-    return Layout(positions, sizes, canvas_w, canvas_h, routes)
+    return Layout(positions, sizes, canvas_w, canvas_h, routes, frames)
 
 
-def _place_labels(links, chains, geos, tracks_of, gap):
+def _place_labels(links, chains, geos, tracks_of, gap, walls):
     """Decide where each label goes in a TB layout.
 
     In order of preference: on one of the link's own jogs where no line
@@ -595,7 +901,7 @@ def _place_labels(links, chains, geos, tracks_of, gap):
     def in_row(i: int, where: str, k: int, w: int, grow: bool):
         at = 1 if where == "lower" else 0
         own = geos[k][i][at]
-        cols = [g[at] for j, g in geos[k].items() if j != i]
+        cols = [g[at] for j, g in geos[k].items() if j != i] + walls[k]
         rows = lower[k] if where == "lower" else upper[k]
         n_tracks = max(tracks_of[k].values(), default=-1) + 1
         room = grow or len(upper[k]) + len(lower[k]) < gap - 2 - n_tracks
@@ -610,6 +916,7 @@ def _place_labels(links, chains, geos, tracks_of, gap):
         at = 1 if where == "end" else 0
         taken = edge_rows.setdefault((where, k), [])
         spans = [(g[at], g[at] + display_width(card(k, j, at))) for j, g in geos[k].items() if j != i]
+        spans += [(c, c) for c in walls[k]]
         own = geos[k][i][at]
         own_end = own + display_width(card(k, i, at))
         for start in (own_end + 2, own - w - 1):
@@ -629,7 +936,7 @@ def _place_labels(links, chains, geos, tracks_of, gap):
         spot = None
         for k in range(last, first - 1, -1):
             if i in tracks_of[k]:
-                c = _free_span_on_run(i, tracks_of[k], geos[k], w)
+                c = _free_span_on_run(i, tracks_of[k], geos[k], w, walls[k])
                 if c is not None:
                     spot = ("run", k, tracks_of[k][i], c)
                     break
@@ -639,8 +946,9 @@ def _place_labels(links, chains, geos, tracks_of, gap):
         if spot is None:
             _, xb, top, owner = geos[last][i]
             blocking = [(g[1], g[3]) for j, g in geos[last].items() if j != i and xb < g[1] <= xb + w + 2]
+            blocking += [(c, None) for c in walls[last] if xb < c <= xb + w + 2]
             if blocking:
-                c, o = min(blocking)
+                c, o = min(blocking, key=lambda b: (b[0], b[1] is None, b[1] or ""))
                 if o != owner:
                     need[owner] = max(need.get(owner, 0), xb + w + 3 - c)
                 else:
@@ -651,13 +959,13 @@ def _place_labels(links, chains, geos, tracks_of, gap):
     return placed, [len(r) for r in upper], [len(r) for r in lower], need, wider
 
 
-def _free_span_on_run(i, tracks, geo, w) -> int | None:
+def _free_span_on_run(i, tracks, geo, w, walls) -> int | None:
     """First column where a label of width w fits on run i between its
-    corners without covering a line that crosses it, or None."""
+    corners without covering a line or a frame side that crosses it, or None."""
     xt, xb, _, _ = geo[i]
     low, high = min(xt, xb), max(xt, xb)
     t = tracks[i]
-    crossing = []
+    crossing = list(walls)
     for j, (xt_j, xb_j, _, _) in geo.items():
         if j == i:
             continue
@@ -728,9 +1036,9 @@ def _under_loop(link: Link, x: int, y: int, h: int, span: tuple[int, int]) -> Ro
 
 # ── left to right ─────────────────────────────────────────────────
 
-def _layout_lr(sizes: dict[str, tuple[int, int]], links: list[Link], gap: int) -> Layout:
+def _layout_lr(sizes: dict[str, tuple[int, int]], links: list[Link], gap: int, tree: _Tree | None = None) -> Layout:
     names = list(sizes)
-    layers, segs, chains = _build(names, links)
+    layers, segs, chains = _build(names, links, tree)
 
     sizes = _fit_ends(sizes, segs, links, 1)
     loops = _self_loops(set(names), links)
@@ -743,23 +1051,12 @@ def _layout_lr(sizes: dict[str, tuple[int, int]], links: list[Link], gap: int) -
     chain_of = {ch.link: ch for ch in chains}
 
     # Rows: boxes stacked in each column, columns centred vertically.
-    y_of: dict[str, int] = {}
-    heights = []
-    for layer in layers:
-        y = MARGIN
-        for p, item in enumerate(layer):
-            y_of[item] = y
-            y += height_of[item]
-            if item in loops:
-                y += 2
-            if p + 1 < len(layer):
-                y += gap if item in sizes and layer[p + 1] in sizes else 1
-        heights.append(y - MARGIN)
-    canvas_h = max(heights, default=0) + 2 * MARGIN
-    for layer, h in zip(layers, heights):
-        shift = (canvas_h - 2 * MARGIN - h) // 2
-        for item in layer:
-            y_of[item] += shift
+    def sep(above: str | None, below: str | None) -> int:
+        loop = 2 if above in loops else 0
+        return loop + (gap if (above is None or above in sizes) and (below is None or below in sizes) else 1)
+
+    y_of, frame_y, inner_h = _place_across(layers, height_of, sep, lambda item: 2 if item in loops else 0, tree, False)
+    canvas_h = inner_h + 2 * MARGIN
 
     def row(item: str, link: int, face: str) -> int:
         if item not in sizes:
@@ -793,26 +1090,54 @@ def _layout_lr(sizes: dict[str, tuple[int, int]], links: list[Link], gap: int) -
 
     layer_w = [max((sizes[it][0] for it in layer if it in sizes), default=1) for layer in layers]
     # A loop label can run past its column; the gap's jogs start beyond it.
-    for k, plan in enumerate(plans):
+    spill = [0] * len(layers)
+    for k, layer in enumerate(layers):
         over = 0
-        for item in layers[k]:
+        for item in layer:
             for i, (_, right) in zip(loops.get(item, ()), spans.get(item, ())):
                 if links[i].label:
                     end = (layer_w[k] - sizes[item][0]) // 2 + right + 1 + display_width(links[i].label)
                     over = max(over, end - (layer_w[k] - 1))
-        if over:
-            geo, tracks, lead, n_tracks, tail = plan
+        spill[k] = over
+        if over and k < len(plans):
+            geo, tracks, lead, n_tracks, tail = plans[k]
             plans[k] = (geo, tracks, max(lead, over + 1), n_tracks, tail)
-    lefts: list[int] = []
-    x = MARGIN
-    for k in range(len(layers)):
-        lefts.append(x)
-        if k < len(plans):
-            _, _, lead, n_tracks, tail = plans[k]
-            x += layer_w[k] + max(gap, lead + n_tracks + tail)
-        else:
-            x += layer_w[k]
-    canvas_w = x + MARGIN
+    # Frame borders take columns of their own, each a blank column away
+    # from the boxes or frames it holds, and from the jogs: those closing
+    # after a layer beyond the cardinalities beside it, those opening
+    # before a layer before the labels and cardinalities on the lines into
+    # it. A frame too narrow for its title widens its last layer.
+    reach = _spans(layers, segs, tree)
+    for _attempt in range(3):
+        above = [2 * n for n in reach.above]
+        below = [2 * n for n in reach.below]
+        lefts: list[int] = []
+        x = MARGIN + (above[0] if layers else 0)
+        for k in range(len(layers)):
+            lefts.append(x)
+            if k < len(plans):
+                _, _, lead, n_tracks, tail = plans[k]
+                close = below[k] + (1 if below[k] and n_tracks else 0)
+                open_ = above[k + 1] + (1 if above[k + 1] and n_tracks else 0)
+                x += layer_w[k] + max(gap, lead + n_tracks + tail + close + open_)
+                below[k] = close
+            else:
+                x += layer_w[k]
+        frames = []
+        short = False
+        for g, a in sorted(reach.first.items()):
+            b = reach.last[g]
+            left = lefts[a] - 2 - 2 * reach.nest_top[g] - (plans[a - 1][4] if g in reach.entered else 0)
+            right = (lefts[b] + layer_w[b] + 1 + 2 * reach.nest_bot[g]
+                     + max(plans[b][2] if g in reach.left else 0, spill[b] + 1 if spill[b] else 0))
+            frames.append(Frame(tree.groups[g].id, tree.groups[g].title, frame_y[g][0], left, frame_y[g][1], right))
+            more = display_width(tree.groups[g].title) + 6 - (right - left + 1)
+            if more > 0:
+                layer_w[b] += more
+                short = True
+        if not short:
+            break
+    canvas_w = max([x + (below[-1] if layers else 0) + MARGIN] + [f.right + 1 + MARGIN for f in frames])
 
     positions: dict[str, tuple[int, int]] = {}
     for k, layer in enumerate(layers):
@@ -834,7 +1159,7 @@ def _layout_lr(sizes: dict[str, tuple[int, int]], links: list[Link], gap: int) -
             geo, tracks, lead, _, _ = plans[k]
             yl, yr = geo[ch.link]
             if ch.link in tracks:
-                c = lefts[k] + layer_w[k] + lead + tracks[ch.link]
+                c = lefts[k] + layer_w[k] + lead + below[k] + tracks[ch.link]
                 pts += [(yl, c), (yr, c)]
         yl_last = pts[-1][0]
         pts.append((yl_last, end_col))
@@ -863,27 +1188,119 @@ def _layout_lr(sizes: dict[str, tuple[int, int]], links: list[Link], gap: int) -
             if links[i].label:
                 canvas_w = max(canvas_w, routes[i].label_at[1] + display_width(links[i].label) + MARGIN)
         canvas_h = max(canvas_h, y + h + 2 + MARGIN)
-    return Layout(positions, sizes, canvas_w, canvas_h, routes)
+    return Layout(positions, sizes, canvas_w, canvas_h, routes, frames)
 
 
 # ── entry point and drawing ───────────────────────────────────────
 
-def layout(sizes: dict[str, tuple[int, int]], links: list[Link], gap: int, direction: str = "TB") -> Layout:
+def layout(
+    sizes: dict[str, tuple[int, int]],
+    links: list[Link],
+    gap: int,
+    direction: str = "TB",
+    groups: list[Group] | None = None,
+) -> Layout:
     """Place boxes of the given sizes and route the links between them.
 
     ``direction`` is TB, BT, LR or RL; BT and RL are TB and LR mirrored.
     Boxes can come back wider (TB) or taller (LR) than asked, to fit the
-    lines on their faces; draw them at ``Layout.sizes``.
+    lines on their faces; draw them at ``Layout.sizes``. Each group that
+    holds a box comes back as a frame in ``Layout.frames``, parents first.
     """
     if not sizes:
         return Layout({}, {}, 1, 1, [None] * len(links))
+    tree = _tree(groups, sizes) if groups else None
+    # A link to a group is laid out as a link to the group's first box,
+    # then cut where it reaches the group's frame.
+    to_group: list[tuple[int, bool, str]] = []
+    placed = links
+    if tree:
+        # Two groups with one id: a link names the first that holds a box,
+        # the one whose frame comes first in Layout.frames.
+        box_of: dict[int, str] = {}
+        for item, chain in tree.chain.items():
+            for g in chain:
+                box_of.setdefault(g, item)
+        first_box: dict[str, str] = {}
+        for g in sorted(box_of):
+            first_box.setdefault(tree.groups[g].id, box_of[g])
+        placed = []
+        for i, link in enumerate(links):
+            ends = {}
+            for at_b, name in ((False, link.a), (True, link.b)):
+                if name not in sizes and name in first_box:
+                    ends["b" if at_b else "a"] = first_box[name]
+                    to_group.append((i, at_b, name))
+            placed.append(replace(link, **ends) if ends else link)
     horizontal = direction in ("LR", "RL")
-    result = (_layout_lr if horizontal else _layout_tb)(sizes, links, gap)
+    result = (_layout_lr if horizontal else _layout_tb)(sizes, placed, gap, tree)
     if direction == "BT":
-        _mirror(result, rows=True, links=links)
+        _mirror(result, rows=True, links=placed)
     elif direction == "RL":
-        _mirror(result, rows=False, links=links)
+        _mirror(result, rows=False, links=placed)
+    frame_of: dict[str, Frame] = {}
+    for f in result.frames:
+        frame_of.setdefault(f.id, f)
+    for i, at_b, name in to_group:
+        route = result.routes[i]
+        if route is not None and name in frame_of:
+            _cut_at_frame(route, frame_of[name], at_b, links[i], result)
     return result
+
+
+def _label_on(pts: list[tuple[int, int]], w: int, lay: Layout) -> tuple[int, int]:
+    """Where a label goes on a polyline: on its longest stretch that leaves
+    it clear of boxes and frame borders, along a stretch that runs
+    sideways, beside one that runs up or down."""
+    def clear(r: int, c: int) -> bool:
+        for f in lay.frames:
+            if f.top <= r <= f.bottom and c <= f.right and f.left <= c + w - 1:
+                if r in (f.top, f.bottom) or f.left >= c or f.right <= c + w - 1:
+                    return False
+        return not any(y <= r < y + lay.sizes[n][1] and x <= c + w - 1 and c < x + lay.sizes[n][0]
+                       for n, (x, y) in lay.positions.items())
+
+    spots = []
+    for (r0, c0), (r1, c1) in sorted(zip(pts, pts[1:]), key=lambda s: -abs(s[0][0] - s[1][0]) - abs(s[0][1] - s[1][1])):
+        if r0 == r1:
+            spots.append((r0, (c0 + c1) // 2 - w // 2))
+        else:
+            spots += [((r0 + r1) // 2, c0 + 2), ((r0 + r1) // 2, c0 - w - 1)]
+    return next((at for at in spots if clear(*at)), spots[0])
+
+
+def _cut_at_frame(route: Route, frame: Frame, at_b: bool, link: Link, lay: Layout) -> None:
+    """End a route where it first reaches ``frame`` from its other end,
+    unless that end is inside the frame already; its label moves onto
+    what remains of the route."""
+    card = link.card_b if at_b else link.card_a
+    pts = route.points if at_b else route.points[::-1]
+
+    def inside(r: int, c: int) -> bool:
+        return frame.top <= r <= frame.bottom and frame.left <= c <= frame.right
+
+    if inside(*pts[0]):
+        return
+    for j in range(1, len(pts)):
+        (r0, c0), (r1, c1) = pts[j - 1], pts[j]
+        dr, dc = (r1 > r0) - (r1 < r0), (c1 > c0) - (c1 < c0)
+        r, c = r0, c0
+        while (r, c) != (r1, c1):
+            if inside(r + dr, c + dc):
+                kept = pts[:j] if (r, c) == (r0, c0) else pts[:j] + [(r, c)]
+                toward = {(1, 0): "down", (-1, 0): "up", (0, 1): "right", (0, -1): "left"}[(dr, dc)]
+                end = End(r, c, toward)
+                at = _beside(end, card) if toward in ("left", "right") else (r, c + 1)
+                if len(kept) == 1:
+                    kept = kept * 2
+                if at_b:
+                    route.points, route.b, route.card_b_at = kept, end, at
+                else:
+                    route.points, route.a, route.card_a_at = kept[::-1], end, at
+                if route.label_at is not None:
+                    route.label_at = _label_on(kept, display_width(link.label), lay)
+                return
+            r, c = r + dr, c + dc
 
 
 _FLIP = {"up": "down", "down": "up", "left": "right", "right": "left"}
@@ -898,6 +1315,11 @@ def _mirror(lay: Layout, rows: bool, links: list[Link]) -> None:
     for name, (x, y) in lay.positions.items():
         w, h = lay.sizes[name]
         lay.positions[name] = (x, span - y - h) if rows else (span - x - w, y)
+    for f in lay.frames:
+        if rows:
+            f.top, f.bottom = span - 1 - f.bottom, span - 1 - f.top
+        else:
+            f.left, f.right = span - 1 - f.right, span - 1 - f.left
     for link, r in zip(links, lay.routes):
         if r is None:
             continue
@@ -1008,3 +1430,34 @@ def draw_route(canvas, route: Route, h_char: str, v_char: str, corner_char: str 
             canvas.put(r1, c1, corner_char, merge=False, style=style)
         else:
             canvas.put(r1, c1, _CORNER[d], style=style)
+
+
+def draw_frames(canvas, frames: list[Frame], cs) -> None:
+    """Draw each frame's border; lines drawn later cross it."""
+    for f in frames:
+        canvas.resize(max(canvas.width, f.right + 1), max(canvas.height, f.bottom + 1))
+        for c in range(f.left + 1, f.right):
+            canvas.put(f.top, c, cs.sg_horizontal, style="subgraph")
+            canvas.put(f.bottom, c, cs.sg_horizontal, style="subgraph")
+        for r in range(f.top + 1, f.bottom):
+            canvas.put(r, f.left, cs.sg_vertical, style="subgraph")
+            canvas.put(r, f.right, cs.sg_vertical, style="subgraph")
+        canvas.put(f.top, f.left, cs.sg_top_left, style="subgraph")
+        canvas.put(f.top, f.right, cs.sg_top_right, style="subgraph")
+        canvas.put(f.bottom, f.left, cs.sg_bottom_left, style="subgraph")
+        canvas.put(f.bottom, f.right, cs.sg_bottom_right, style="subgraph")
+
+
+def put_frame_titles(canvas, frames: list[Frame], cs) -> None:
+    """Write each frame's title into its top border, on a stretch no line
+    crosses, with a border cell on each side where there is room."""
+    for f in frames:
+        w = display_width(f.title)
+
+        def plain(start: int, stop: int) -> bool:
+            return all(canvas.get(f.top, c) == cs.sg_horizontal for c in range(start, stop))
+
+        at = next((c for c in (f.left + 3, *range(f.left + 2, f.right - w)) if plain(c - 1, c + w + 1)), None)
+        if at is None:
+            at = next((c for c in range(f.left + 1, f.right - w + 1) if plain(c, c + w)), f.left + 3)
+        canvas.put_text(f.top, at, f.title, style="subgraph_label", overwrite_spaces=True)

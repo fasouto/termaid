@@ -59,12 +59,17 @@ def parse_quadrant(text: str) -> QuadrantChart:
             qc.quadrant_4 = stripped[11:].strip()
         else:
             # Try to parse as a point: "Label: [x, y]"
-            m = re.match(r'^(.+?):\s*\[\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\]', stripped)
+            m = re.match(r'^(.+?):\s*\[\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\]', stripped)
             if m:
                 # A :::class names a style, not text.
                 label = re.sub(r":::[\w-]+$", "", m.group(1).strip()).rstrip()
                 x = float(m.group(2))
                 y = float(m.group(3))
+                if not (0 <= x <= 1 and 0 <= y <= 1):
+                    qc.warnings.append(f"Point outside 0..1 drawn at the edge: {label} [{m.group(2)}, {m.group(3)}]")
+                    x, y = min(max(x, 0.0), 1.0), min(max(y, 0.0), 1.0)
                 qc.points.append(QuadrantPoint(label=label, x=x, y=y))
+            elif not lower.startswith("classdef "):
+                qc.warnings.append(f"Unrecognized line: {stripped!r}")
 
     return qc

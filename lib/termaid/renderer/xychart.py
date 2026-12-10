@@ -406,6 +406,10 @@ def _clamped(values: list[float], lo: float, hi: float) -> list[float]:
 
 
 def _format_val(val: float) -> str:
-    if val == int(val):
-        return str(int(val))
-    return f"{val:.1f}"
+    """A tick value, short enough for the column left of the y-axis."""
+    text = str(int(val)) if val == int(val) else f"{val:.1f}"
+    for precision in (3, 2, 1):
+        if len(text) < _MARGIN_L:
+            break
+        text = f"{val:.{precision}g}"
+    return text

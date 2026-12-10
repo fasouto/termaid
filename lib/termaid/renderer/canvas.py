@@ -75,6 +75,14 @@ _CHAR_TO_DIRECTIONS: dict[str, int] = {
     "┆": UP | DOWN,
 }
 
+# ASCII line characters by orientation. ASCII has a single junction
+# character, so two lines that meet across each other become "+".
+_ASCII_LINES: dict[str, int] = {
+    "-": LEFT | RIGHT, ".": LEFT | RIGHT, "=": LEFT | RIGHT,
+    "|": UP | DOWN, ":": UP | DOWN, "H": UP | DOWN,
+    "+": LEFT | RIGHT | UP | DOWN,
+}
+
 
 class Canvas:
     """2D character canvas with row-major indexing.
@@ -170,6 +178,15 @@ class Canvas:
             # Lines that share a run, such as a fan-in trunk, keep their
             # own dotted, thick or rounded character.
             pass
+        elif (
+            merge
+            and not self._protected[row][col]
+            and existing in _ASCII_LINES
+            and ch in _ASCII_LINES
+        ):
+            if _ASCII_LINES[existing] != _ASCII_LINES[ch]:
+                ch = "+"
+            self._grid[row][col] = ch
         elif merge and existing_dirs and new_dirs:
             # Both cells carry directional info: merge via OR
             combined = existing_dirs | new_dirs

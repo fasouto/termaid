@@ -99,7 +99,9 @@ def _auto_fit(
     from . import _layout_width
 
     def measure(**overrides):
-        return _layout_width(source, padding_y=args.padding_y, **overrides)
+        return _layout_width(
+            source, padding_y=args.padding_y, inline_edge_labels=args.inline_edge_labels, **overrides,
+        )
 
     result = fit_to_width(
         render, result, target_width, gap=args.gap, padding_x=args.padding_x, plain=_plain, measure=measure,
@@ -218,8 +220,8 @@ def _main(argv: list[str] | None) -> int:
     parser.add_argument(
         "--padding-y",
         type=int,
-        default=2,
-        help="Vertical padding inside node boxes (default: 2)",
+        default=0,
+        help="Vertical padding inside node boxes (default: 0). Use 2 for taller boxes.",
     )
     parser.add_argument(
         "--arrow-style",
@@ -276,8 +278,10 @@ def _main(argv: list[str] | None) -> int:
     )
     parser.add_argument(
         "--inline-edge-labels",
-        action="store_true",
-        help="Attach labels directly to their edges",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Write each flowchart edge label into a gap of its own line, as in ──yes──► "
+             "(default). --no-inline-edge-labels puts labels beside their lines instead.",
     )
     parser.add_argument(
         "--format",
@@ -497,8 +501,24 @@ def _check_output(text: str, args: argparse.Namespace) -> int | None:
     return None
 
 
-def _render_one(source: str, args: argparse.Namespace, render_fn, target_width: int | None):
-    """Render one diagram with the CLI's options, fitted to target_width."""
+def _render_one(
+    source: str, args: argparse.Namespace, render_fn, target_width: int | None, line: int | None = None,
+):
+    """Render one diagram with the CLI's options, fitted to target_width.
+
+    What the parser left out or changed is reported as warnings; *line* is
+    where the diagram starts in a Markdown document.
+    """
+    from . import _warnings
+
+    for warning in _warnings(source):
+        if line is None:
+            _report(args, "diagram_warning", warning, exit_code=0, severity="warning")
+        else:
+            _report(
+                args, "diagram_warning", f"diagram at line {line}: {warning}",
+                exit_code=0, severity="warning", line=line,
+            )
     if args.show_ids:
         source = _apply_show_ids(source)
     result = render_fn(
@@ -539,7 +559,7 @@ def _render_markdown(text: str, args: argparse.Namespace, render_fn, use_color: 
             continue
         target = None if width is None else max(width - display_width(seg.indent), 1)
         try:
-            drawn = _render_one(seg.text, args, render_fn, target)
+            drawn = _render_one(seg.text, args, render_fn, target, seg.line)
         except Exception as e:
             failure = ("render_failed", str(e))
         else:

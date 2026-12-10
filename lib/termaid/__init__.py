@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from .renderer.canvas import Canvas
 
 
-__version__ = "0.15.0"
+__version__ = "0.16.0"
 
 _FRONTMATTER_RE = re.compile(r"^---\s*\n.*?\n---\s*\n", re.DOTALL)
 _LEADING_DIRECTIVES_RE = re.compile(rf"(?:{DIRECTIVE}|%%[^\n]*|\s+)*")
@@ -27,17 +27,29 @@ def _strip_frontmatter(text: str) -> str:
     return _FRONTMATTER_RE.sub("", text)
 
 
-def _frontmatter_title(source: str) -> str:
-    """The ``title:`` of the source's YAML frontmatter, or ""."""
+def _frontmatter(source: str) -> str:
+    """The source's YAML frontmatter block, or ""."""
     cleaned = _CONTROL_CHARS_RE.sub("", _CARRIAGE_RETURN_RE.sub("\n", source)).strip()
     match = _FRONTMATTER_RE.match(cleaned)
-    title = re.search(r"^title:[ \t]*(.*?)[ \t]*$", match.group(0), re.MULTILINE) if match else None
+    return match.group(0) if match else ""
+
+
+def _frontmatter_title(source: str) -> str:
+    """The ``title:`` of the source's YAML frontmatter, or ""."""
+    title = re.search(r"^title:[ \t]*(.*?)[ \t]*$", _frontmatter(source), re.MULTILINE)
     return title.group(1).strip("\"'") if title else ""
+
+
+_MAX_DIGITS = 400
+_LONG_DIGITS_RE = re.compile(r"\d{%d,}" % (_MAX_DIGITS + 1))
 
 
 def _prepare_source(source: str) -> str:
     """Normalize line endings, drop control characters, a byte order mark and frontmatter."""
     text = _CONTROL_CHARS_RE.sub("", _CARRIAGE_RETURN_RE.sub("\n", source))
+    # Python refuses to read a number of more than 4,300 digits, and no
+    # diagram holds one: a longer run of digits is cut, so no parser raises.
+    text = _LONG_DIGITS_RE.sub(lambda m: m.group(0)[:_MAX_DIGITS], text)
     return _strip_frontmatter(text.strip())
 
 
@@ -182,9 +194,10 @@ def _layout_width(
     source: str,
     *,
     padding_x: int = 4,
-    padding_y: int = 2,
+    padding_y: int = 0,
     gap: int = 4,
     max_label_width: int | None = None,
+    inline_edge_labels: bool = True,
     partial: bool = False,
     **_drawing_options,
 ) -> int:
@@ -198,7 +211,47 @@ def _layout_width(
         return 0
     from .renderer.draw import layout_width
 
-    return layout_width(_parse_graph(text), padding_x, padding_y, gap, max_label_width)
+    # Architecture diagrams always put labels beside their lines.
+    inline_edge_labels = inline_edge_labels and not text.startswith("architecture")
+    return layout_width(_parse_graph(text), padding_x, padding_y, gap, max_label_width, inline_edge_labels)
+
+
+# Diagram keyword, parser module and function, for the types not drawn from a Graph.
+_PARSERS = (
+    ("sequenceDiagram", "sequence", "parse_sequence_diagram"),
+    ("classDiagram", "classdiagram", "parse_class_diagram"),
+    ("erDiagram", "erdiagram", "parse_er_diagram"),
+    ("block", "blockdiagram", "parse_block_diagram"),
+    ("gantt", "gantt", "parse_gantt"),
+    ("pie", "piechart", "parse_pie_chart"),
+    ("treemap", "treemap", "parse_treemap"),
+    ("mindmap", "mindmap", "parse_mindmap"),
+    ("packet", "packet", "parse_packet"),
+    ("xychart", "xychart", "parse_xychart"),
+    ("journey", "journey", "parse_journey"),
+    ("treeView", "treeview", "parse_treeview"),
+    ("timeline", "timeline", "parse_timeline"),
+    ("kanban", "kanban", "parse_kanban"),
+    ("quadrantChart", "quadrant", "parse_quadrant"),
+)
+
+
+def _warnings(source: str) -> list[str]:
+    """What the parser of *source* left out or changed, for the CLI to report."""
+    prepared, text = _source_text(source, False)
+    if text is None:
+        return []
+    if text.startswith("gitGraph"):
+        from .parser.gitgraph import parse_git_graph
+        return parse_git_graph(prepared, _frontmatter(source)).warnings
+    import importlib
+    for keyword, module, function in _PARSERS:
+        if text.startswith(keyword):
+            parse_fn = getattr(importlib.import_module(f".parser.{module}", __name__), function)
+            return parse_fn(text).warnings
+    # The flowchart, state and architecture parsers record no warnings, so
+    # they are not run a second time for none.
+    return []
 
 
 class _Rendered(NamedTuple):
@@ -208,7 +261,15 @@ class _Rendered(NamedTuple):
     graph: Graph | None = None
 
 
-def _render_canvas(
+def _render_canvas(source: str, **options) -> _Rendered:
+    """Draw *source*; a diagram nested too deep to walk draws nothing."""
+    try:
+        return _draw_canvas(source, **options)
+    except RecursionError:
+        return _Rendered(None)
+
+
+def _draw_canvas(
     source: str,
     *,
     use_ascii: bool,
@@ -265,8 +326,8 @@ def _render_canvas(
     if text.startswith("gitGraph"):
         from .parser.gitgraph import parse_git_graph
         from .renderer.gitgraph import render_git_graph
-        # gitGraph reads mainBranchName from its %%{init}%% directive.
-        return _Rendered(render_git_graph(parse_git_graph(prepared), use_ascii=use_ascii, cs=cs))
+        # gitGraph reads mainBranchName from its frontmatter or %%{init}%% directive.
+        return _Rendered(render_git_graph(parse_git_graph(prepared, _frontmatter(source)), use_ascii=use_ascii, cs=cs))
 
     if text.startswith("gantt"):
         from .parser.gantt import parse_gantt
@@ -295,7 +356,7 @@ def _render_canvas(
     if text.startswith("packet"):
         from .parser.packet import parse_packet
         from .renderer.packet import render_packet
-        packet_extra = {"padding_y": padding_y} if padding_y != 2 else {}
+        packet_extra = {"padding_y": padding_y} if padding_y != 0 else {}
         packet = parse_packet(text)
         packet.title = packet.title or _frontmatter_title(source)
         return _Rendered(render_packet(
@@ -362,10 +423,10 @@ def render(
     *,
     use_ascii: bool = False,
     padding_x: int = 4,
-    padding_y: int = 2,
+    padding_y: int = 0,
     rounded_edges: bool = True,
     gap: int = 4,
-    inline_edge_labels: bool = False,
+    inline_edge_labels: bool = True,
     max_label_width: int | None = None,
     arrow_style: str = "pointer",
     partial: bool = False,
@@ -376,9 +437,12 @@ def render(
         source: Mermaid diagram source text
         use_ascii: Use ASCII characters instead of Unicode box-drawing
         padding_x: Horizontal padding inside node boxes
-        padding_y: Vertical padding inside node boxes
+        padding_y: Vertical padding inside node boxes (default: 0, so a
+            one-line box is three rows tall)
         gap: Space between nodes (default: 4)
-        inline_edge_labels: Attach flowchart labels directly to their edges
+        inline_edge_labels: Write each flowchart edge label into a gap of its
+            own line (default), or beside it where the line has no room.
+            False puts every label beside its line.
         max_label_width: Wrap labels wider than this many columns at word
             boundaries. Applies to flowcharts (default 20) and sequence
             diagrams (unwrapped by default), and mindmaps. Pie, quadrant, XY
@@ -422,11 +486,11 @@ def render_rich(
     *,
     use_ascii: bool = False,
     padding_x: int = 4,
-    padding_y: int = 2,
+    padding_y: int = 0,
     rounded_edges: bool = True,
     theme: str = "default",
     gap: int = 4,
-    inline_edge_labels: bool = False,
+    inline_edge_labels: bool = True,
     max_label_width: int | None = None,
     arrow_style: str = "pointer",
     partial: bool = False,
@@ -439,10 +503,13 @@ def render_rich(
         source: Mermaid diagram source text
         use_ascii: Use ASCII characters instead of Unicode
         padding_x: Horizontal padding inside node boxes
-        padding_y: Vertical padding inside node boxes
+        padding_y: Vertical padding inside node boxes (default: 0, so a
+            one-line box is three rows tall)
         theme: Color theme name (default, terra, neon, mono, amber, phosphor)
         gap: Space between nodes (default: 4)
-        inline_edge_labels: Attach flowchart labels directly to their edges
+        inline_edge_labels: Write each flowchart edge label into a gap of its
+            own line (default), or beside it where the line has no room.
+            False puts every label beside its line.
         max_label_width: Wrap labels wider than this many columns at word
             boundaries. Applies to flowcharts (default 20) and sequence
             diagrams (unwrapped by default), and mindmaps. Pie, quadrant, XY
@@ -491,10 +558,10 @@ def render_styled(
     *,
     use_ascii: bool = False,
     padding_x: int = 4,
-    padding_y: int = 2,
+    padding_y: int = 0,
     rounded_edges: bool = True,
     gap: int = 4,
-    inline_edge_labels: bool = False,
+    inline_edge_labels: bool = True,
     max_label_width: int | None = None,
     arrow_style: str = "pointer",
     partial: bool = False,
@@ -511,9 +578,9 @@ def render_styled(
     Returns:
         ``{"version": 1, "lines": [[{"text": ..., "style": ...}, ...], ...]}``
     """
-    from .output.styled import serialize_canvas
+    from .output.styled import mark_subgraph_styles, serialize_canvas
 
-    return serialize_canvas(_render_canvas(
+    rendered = _render_canvas(
         source,
         use_ascii=use_ascii,
         padding_x=padding_x,
@@ -524,7 +591,10 @@ def render_styled(
         max_label_width=max_label_width,
         arrow_style=arrow_style,
         partial=partial,
-    ).canvas)
+    )
+    if rendered.canvas is not None and rendered.graph is not None:
+        mark_subgraph_styles(rendered.canvas, rendered.graph)
+    return serialize_canvas(rendered.canvas)
 
 
 # Imported on first use, so that the Claude hook starts fast when a reply has no diagram.
