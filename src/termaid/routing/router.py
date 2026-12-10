@@ -127,6 +127,13 @@ def _layout_and_route(
         if sum(bool(r.crowded) for r in next_routed) >= sum(bool(r.crowded) for r in routed):
             break
         extra, layout, routed = grown, next_layout, next_routed
+    # A two-way line straight across a gap of one cell has room for one
+    # of its arrowheads; the gap gets a cell more.
+    narrow = _narrow_two_way_gaps(routed, layout, graph.direction.normalized())
+    if narrow:
+        extra = {g: extra.get(g, 0) + (g in narrow) for g in extra.keys() | narrow}
+        layout = compute_layout(graph, padding_x, padding_y, gap, max_label_width, extra, inline_labels=inline_labels)
+        routed = route_edges(graph, layout)
     lanes = _cramped_arrow_lanes(routed, layout, graph.direction.normalized().is_vertical)
     if lanes:
         layout = compute_layout(
@@ -202,15 +209,36 @@ def _crowded_gaps(
     routed: list[RoutedEdge], layout: GridLayout, direction: Direction,
 ) -> set[int]:
     """Indexes of the layer gaps that hold a crowded cell."""
+    return _gaps_of(layout, [cell for re in routed for cell in re.crowded], direction)
+
+
+def _narrow_two_way_gaps(
+    routed: list[RoutedEdge], layout: GridLayout, direction: Direction,
+) -> set[int]:
+    """Indexes of the layer gaps a two-way edge crosses straight with less
+    than a cell for each arrowhead between its boxes."""
+    cells = []
+    for re in routed:
+        e = re.edge
+        if not (e.has_arrow_start and e.has_arrow_end) or e.is_self_reference or len(re.draw_path) != 2:
+            continue
+        (x0, y0), (x1, y1) = re.draw_path
+        if abs(x1 - x0) + abs(y1 - y0) < 3:
+            (c0, r0), (c1, r1) = re.grid_path[0], re.grid_path[-1]
+            cells += [(c, r) for c in range(min(c0, c1), max(c0, c1) + 1) for r in range(min(r0, r1), max(r0, r1) + 1)]
+    return _gaps_of(layout, cells, direction)
+
+
+def _gaps_of(layout: GridLayout, cells: list[tuple[int, int]], direction: Direction) -> set[int]:
+    """Indexes of the layer gaps that hold any of the grid cells."""
     coords = layout.layer_coords
     gaps: set[int] = set()
-    for re in routed:
-        for col, row in re.crowded:
-            flow = row if direction.is_vertical else col
-            gaps.update(
-                i for i in range(len(coords) - 1)
-                if coords[i] + 1 < flow < coords[i + 1] - 1
-            )
+    for col, row in cells:
+        flow = row if direction.is_vertical else col
+        gaps.update(
+            i for i in range(len(coords) - 1)
+            if coords[i] + 1 < flow < coords[i + 1] - 1
+        )
     return gaps
 
 
@@ -1206,6 +1234,18 @@ def _apply_spread(
         min_y = placement.draw_y + 1
         max_y = placement.draw_y + placement.draw_height - 2
         shifts = offsets(min_y, max_y, py)
+        if shifts is not None and anchor is not None and shifts[anchor] and not departure:
+            # A straight arrival too short to step across, whose source
+            # cannot move with it, would jog along that source's border. It
+            # keeps its row, and the others take the slots past it.
+            first = order[anchor][0]
+            sx = first.draw_path[0][0]
+            source = placements.get(first.edge.source) if placements else None
+            new_y = py + shifts[anchor]
+            if abs(px - sx) < 4 and source and not source.draw_y < new_y < source.draw_y + source.draw_height - 1:
+                order.reverse()
+                anchor = n - 1 - anchor
+                shifts = offsets(min_y, max_y, py)
         if shifts is None:
             return
         # Check that all edges have enough approach distance. Beside a

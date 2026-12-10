@@ -281,9 +281,10 @@ def loop_lane(p: NodePlacement, side: AttachDir) -> tuple[int, int]:
 
 
 def parallel_edges(graph: Graph) -> list[list[int]]:
-    """Groups of two or more edges from one node to another, one of them
-    labelled. Each edge of a group keeps a lane of its own, so its label
-    sits by its own arrowhead."""
+    """Groups of two or more edges from one node to another that do not
+    all look alike: one is labelled, or their lines or ends differ. Each
+    edge of a group keeps a lane of its own, so its label and its
+    arrowheads sit on its own line."""
     groups: dict[tuple[str, str], list[int]] = {}
     for i, edge in enumerate(graph.edges):
         if not (
@@ -291,10 +292,12 @@ def parallel_edges(graph: Graph) -> list[list[int]]:
             or edge.source_is_subgraph or edge.target_is_subgraph
         ):
             groups.setdefault((edge.source, edge.target), []).append(i)
-    return [
-        idxs for idxs in groups.values()
-        if len(idxs) > 1 and any(graph.edges[i].label for i in idxs)
-    ]
+
+    def look(i: int) -> tuple:
+        e = graph.edges[i]
+        return e.label, e.style, e.has_arrow_start, e.arrow_type_start, e.has_arrow_end, e.arrow_type_end
+
+    return [idxs for idxs in groups.values() if len({look(i) for i in idxs}) > 1]
 
 
 def parallel_offsets(graph: Graph, idxs: list[int]) -> list[int]:
