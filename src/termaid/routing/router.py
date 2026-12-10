@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from itertools import chain
 from typing import Callable
 
@@ -409,8 +410,85 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
     _nest_arrivals(routed, layout)
     _split_unlike_departures(routed, layout, vertical)
     _keep_runs_off_titles(routed, layout)
+    # Lines that meet at an end share one arrowhead there.
+    ends = Counter(point for re in routed if len(re.draw_path) > 1 for point in (re.draw_path[0], re.draw_path[-1]))
+    for re in routed:
+        if not re.edge.is_self_reference:
+            re.draw_path[:] = [p for k, p in enumerate(re.draw_path) if k == 0 or p != re.draw_path[k - 1]]
+        if len(re.draw_path) > 1 and ends[re.draw_path[0]] == 1 and ends[re.draw_path[-1]] == 1:
+            _square_up(re, layout)
 
     return routed
+
+
+_OUT = {
+    AttachDir.TOP: (0, -1), AttachDir.BOTTOM: (0, 1), AttachDir.LEFT: (-1, 0), AttachDir.RIGHT: (1, 0),
+}
+
+
+def malformed(re: RoutedEdge) -> bool:
+    """Whether a line's path cannot be drawn as it should be: a segment
+    that is not level or upright, a point repeated, or an end with an
+    arrowhead whose last segment has no cell for it apart from its corner."""
+    path = re.draw_path
+    if len(path) < 2:
+        return False
+    for (x0, y0), (x1, y1) in zip(path, path[1:]):
+        if (x0 == x1) == (y0 == y1):
+            return True
+    if re.edge.is_self_reference or len(path) < 3:
+        return False
+    span = lambda a, b: abs(a[0] - b[0]) + abs(a[1] - b[1])  # noqa: E731
+    return (re.edge.has_arrow_end and span(path[-2], path[-1]) < 2) or (
+        re.edge.has_arrow_start and span(path[0], path[1]) < 2
+    )
+
+
+def _square_up(re: RoutedEdge, layout: GridLayout) -> None:
+    """Route a line whose path is malformed plainly again: out of each end
+    square to its side for two cells, and between those with one corner,
+    on whichever side keeps the ends whole and crosses no box. A line too
+    short at an end keeps its path where every plain one crosses a box; a
+    line with a slanted segment, which cannot be drawn, takes one anyway."""
+    if not malformed(re) or re.edge.is_self_reference:
+        return
+    start, end = re.draw_path[0], re.draw_path[-1]
+    (dx0, dy0), (dx1, dy1) = _OUT[re.start_dir], _OUT[re.end_dir]
+    s1, e1 = (start[0] + 2 * dx0, start[1] + 2 * dy0), (end[0] + 2 * dx1, end[1] + 2 * dy1)
+    tries = [_corners([start, s1, corner, e1, end]) for corner in ((s1[0], e1[1]), (e1[0], s1[1]))]
+    boxes = [
+        (p.draw_x, p.draw_y, p.draw_x + p.draw_width - 1, p.draw_y + p.draw_height - 1)
+        for p in layout.placements.values()
+    ]
+
+    def clean(path: list[tuple[int, int]]) -> bool:
+        cells = _draw_cells(path)
+        return not malformed(replace(re, draw_path=path)) and all(x >= 0 and y >= 0 for x, y in cells) and not any(
+            x0 < x < x1 and y0 < y < y1 for x, y in cells for x0, y0, x1, y1 in boxes
+        )
+
+    slanted = any((a[0] == b[0]) == (a[1] == b[1]) for a, b in zip(re.draw_path, re.draw_path[1:]))
+    path = next((path for path in tries if clean(path)), tries[0] if slanted else None)
+    if path is not None:
+        re.draw_path[:] = path
+
+
+def _corners(points: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """The points with repeats left out, and those on a straight run
+    between their neighbours, which are no corners."""
+    path: list[tuple[int, int]] = []
+    for point in points:
+        if not path or point != path[-1]:
+            path.append(point)
+    k = 1
+    while k < len(path) - 1:
+        (x0, y0), (x2, y2) = path[k - 1], path[k + 1]
+        if x0 == path[k][0] == x2 or y0 == path[k][1] == y2:
+            del path[k]
+            k = max(k - 1, 1)
+        else:
+            k += 1
+    return path
 
 
 def _route_member_edge(
@@ -1197,7 +1275,8 @@ def _spread_shared_endpoints(
     end_groups: dict[tuple[int, int], list[RoutedEdge]] = defaultdict(list)
     leaving: dict[tuple[int, int], list[RoutedEdge]] = defaultdict(list)
     for re in routed:
-        if len(re.draw_path) >= 2:
+        # A loop's ends are its own: other lines keep off them.
+        if len(re.draw_path) >= 2 and not re.edge.is_self_reference:
             end_groups[re.draw_path[-1]].append(re)
             leaving[re.draw_path[0]].append(re)
 
@@ -2162,19 +2241,28 @@ def _route_edge(
     else:
         # Crowding costs can spend the step limit before either relaxed
         # search gets around the lines. A route that only keeps off boxes,
-        # with steps enough to cover the grid, rarely fails. A subgraph's
-        # end is routed from the cells of one of its members and cut back
-        # to the border afterwards, so that member's box and loops, which
-        # can wall the start in, are no wall to it.
+        # with steps enough to cover the grid, rarely fails; where both
+        # sides it was given are walled in, by loops, say, it leaves and
+        # meets the boxes on whichever sides give the shortest route. A
+        # subgraph's end is routed from the cells of one of its members
+        # and cut back to the border afterwards, so that member's box and
+        # loops are no wall to it.
         inside = {
             layout.grid_occupied.get((p.grid.col, p.grid.row))
             for p, is_sg in ((src, edge.source_is_subgraph), (tgt, edge.target_is_subgraph)) if is_sg
         }
+        steps = len(layout.col_widths) * len(layout.row_heights)
         start_dir, end_dir = preferred
-        path = find_path(
-            *start_pref, *end_pref, lambda c, r: layout.is_free(c, r, inside),
-            max_iterations=len(layout.col_widths) * len(layout.row_heights),
-        )
+        path = None
+        for sides_tried in (preferred, *((a, b) for a in AttachDir for b in AttachDir)):
+            found = find_path(
+                *_get_attach_point(src, sides_tried[0]), *_get_attach_point(tgt, sides_tried[1]),
+                lambda c, r: layout.is_free(c, r, inside), max_iterations=steps,
+            )
+            if found and (path is None or len(found) < len(path)):
+                path, (start_dir, end_dir) = found, sides_tried
+            if path and sides_tried == preferred:
+                break
         if path is None:
             # One corner, or none where the ends line up. A diagonal
             # segment is never walked to its end.
