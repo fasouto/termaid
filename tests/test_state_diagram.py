@@ -567,3 +567,25 @@ class TestDividersStayBetweenRegions:
             "  S3 --> C4 : 确认13\n  --\n  [*] --> S15 : yes14\n }\n"
         )
         assert len(_divider_columns(out)) == 1, out
+
+    def test_a_parents_divider_passes_a_nested_composite_and_its_title(self):
+        out = render(
+            "stateDiagram-v2\n state Outer {\n  state Inner {\n   A --> B\n   --\n   C --> D\n  }\n"
+            "  --\n  E --> F\n }\n"
+        )
+        assert "│ Inner" in out and sum(bool(re.search(r"├┄+┤", r)) for r in out.split("\n")) == 1, out
+        assert len(_divider_columns(out)) == 1, out
+
+    def test_a_parents_divider_passes_the_states_a_nested_composite_moved(self):
+        out = render(
+            "stateDiagram-v2\n direction LR\n state Outer {\n  state Inner {\n   A --> A : tick\n   --\n"
+            "   state \"Waiting\" as W\n  }\n  Inner --> B\n  --\n  C --> C : poll\n }\n"
+        )
+        assert "Waiting" in out and sum(bool(re.search(r"├┄+┤", r)) for r in out.split("\n")) == 2, out
+
+    def test_a_nested_composite_keeps_its_shape_when_its_region_moves(self):
+        out = render(
+            "stateDiagram-v2\n state C3 {\n  S4 --> S6\n  --\n  state C15 {\n   S9 --> C10 : go\n"
+            "   S8 --> S7 : pay\n   --\n   [*] --> S22\n   S22 --> S23\n  }\n }\n S1 --> S1\n"
+        )
+        assert len(_divider_columns(out)) == 1, out
