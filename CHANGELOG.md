@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.16.0 (2026-12-10)
+
+Flowcharts, state and architecture diagrams look different in this release: boxes fit their own label, are 3 rows tall, and edge labels sit in their own line. To get the look of 0.15.0 back, pass `--padding-y 2 --no-inline-edge-labels` (or `padding_y=2, inline_edge_labels=False` in Python). Most of the rest are fixes to drawings that read wrongly: lines and labels that were written over each other, subgraph boxes that crossed, and frames for class namespaces and ER subgraphs.
 
 ### Added
 - Claude Code plugin: a note at the start of each session tells Claude to write diagrams as `mermaid` blocks, not to draw them by hand, which types termaid draws (tree views for file trees among them) and to keep them narrow. Until now only the skill's description said so, and Claude sometimes drew boxes by hand, which the plugin cannot redraw. `TERMAID_SESSION_HINT=off` turns the note off
