@@ -537,3 +537,12 @@ class TestTransitionsOnCompositeStates:
         assert _arrowheads(out) == 4, out
         title = next(r for r in out.split("\n") if "C3" in r)
         assert "─" not in title.replace("C3", "").strip(" │"), out
+
+    def test_a_composite_loops_beside_its_box_not_through_its_states(self):
+        for direction in ("", " direction LR\n"):
+            out = render(
+                f"stateDiagram-v2\n{direction} state C2 {{\n  [*] --> S3\n  S3 --> S4\n }}\n"
+                " S1 --> C2\n C2 --> C2 : retry\n"
+            )
+            assert "──S3──" not in out and "retry" in out, out
+            assert _arrowheads(out) == 4, out
