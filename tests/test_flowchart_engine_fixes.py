@@ -237,6 +237,13 @@ class TestSubgraphToItsOwnMember:
         out = render("graph BT\nsubgraph S\nA\nend\nS <--> A")
         assert sum(out.count(c) for c in "▲▼◄►") == 1, out
 
+    def test_a_nested_box_draws_its_edge_to_its_own_member(self):
+        for direction in ("TD", "LR", "BT", "RL"):
+            out = render(
+                f"graph {direction}\nsubgraph O [Outer]\nC\nsubgraph I [Inner]\nA --> B\nend\nend\nI -->|load| A"
+            )
+            assert "load" in out and sum(out.count(c) for c in "▲▼◄►") == 2, (direction, out)
+
     def test_a_member_edge_does_not_stretch_the_layout(self):
         plain = render("graph TD\nsubgraph S\nA --> B\nend\nC-->S")
         linked = render("graph TD\nsubgraph S\nA --> B\nend\nS --> A\nC-->S")
