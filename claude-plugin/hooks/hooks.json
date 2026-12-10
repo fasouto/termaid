@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "[ \"$TERMAID_SESSION_HINT\" = off ] || cat \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.md\" 2>/dev/null; true",
+            "command": "[ \"${TERMAID_SESSION_HINT:-}\" = off ] || cat \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.md\" 2>/dev/null; true",
             "timeout": 5
           }
         ]

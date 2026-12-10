@@ -150,6 +150,9 @@ def parse_architecture(text: str) -> Graph:
 
     # A junction is a point where lines meet: it has no line back to
     # itself, and with no lines it is not drawn and takes no room.
+    # An edge to a name that no line declares (a typo in a service line is
+    # enough) has nothing to be drawn to.
+    graph.edges = [e for e in graph.edges if e.source in graph.nodes and e.target in graph.nodes]
     junctions = {nid for nid, n in graph.nodes.items() if n.shape is NodeShape.JUNCTION}
     graph.edges = [e for e in graph.edges if not (e.is_self_reference and e.source in junctions)]
     linked = {nid for e in graph.edges for nid in (e.source, e.target)}
@@ -161,7 +164,7 @@ def parse_architecture(text: str) -> Graph:
                 sg.node_ids.remove(jid)
 
     # The sides each edge names give every node its cell on a grid.
-    if edge_hints:
+    if edge_hints and graph.node_order:
         known = [h for h in edge_hints if h[0] in graph.nodes and h[2] in graph.nodes]
         positions = _compute_grid_positions(graph.node_order, known, list(groups.values()))
         _apply_direction_and_positions(graph, positions)

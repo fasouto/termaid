@@ -1,6 +1,8 @@
 """Tests for architecture diagram parsing and rendering."""
 from __future__ import annotations
 
+import pytest
+
 from termaid import render
 from termaid.parser.architecture import parse_architecture, _compute_grid_positions
 
@@ -161,3 +163,23 @@ def test_br_tags_break_or_join_lines():
     assert "<br" not in out.lower()
     for words in ['API tier', 'Main', 'db', 'Web', 'app']:
         assert words in out, words
+
+
+class TestEdgesToNamesNothingDeclares:
+    """A typo in a `service` line leaves an edge with an end that does not exist; render() must not raise."""
+
+    @pytest.mark.parametrize("source", [
+        "architecture-beta\na:R -- L:b",
+        "architecture-beta\na{group}:R -- L:b{group}",
+        "architecture-beta\n    service arver)[B]\n    a:R --> L:b\n",
+        "architecture-beta\nservice a(server)[A]\nb --> c\na --> b\n",
+        "architecture-beta\nservice a(server)[A]\nservice b(server)ervi\na --> b\nb --> c\n",
+    ])
+    def test_nothing_raises(self, source):
+        from termaid import render_styled
+        assert isinstance(render(source), str)
+        assert isinstance(render_styled(source), dict)
+
+    def test_the_declared_part_is_still_drawn(self):
+        out = render("architecture-beta\nservice a(server)[A]\nservice b(server)[B]\na:R -- L:b\nb:R -- L:nope\n")
+        assert "A" in out and "B" in out and "nope" not in out
