@@ -442,12 +442,22 @@ def _route_member_edge(
         sides = sides[2:] + sides[:2]
     least = 3 if edge.has_arrow_start and edge.has_arrow_end else 2
     title = (sb.title_row, sb.x + 1, sb.x + 2 + len(sb.subgraph.label))
+    # The boxes that hold the member, this one's parents and the boxes
+    # between its border and the member, are crossed or run inside; their
+    # titles and dividers are kept off.
+    holders = [b for b in layout.subgraph_bounds if p.node_id in _sg_member_ids(b.subgraph)]
     boxes = [
         (o.draw_x, o.draw_y, o.draw_x + o.draw_width - 1, o.draw_y + o.draw_height - 1)
         for nid, o in layout.placements.items() if nid != p.node_id
     ] + [
         (b.x, b.y, b.x + b.width - 1, b.y + b.height - 1)
-        for b in layout.subgraph_bounds if b is not sb
+        for b in layout.subgraph_bounds if b not in holders
+    ] + [
+        (b.x + 1, b.title_row, b.x + 2 + len(b.subgraph.label), b.title_row)
+        for b in holders if b is not sb and b.subgraph.label
+    ] + [
+        (at, b.y, at, b.y + b.height - 1) if upright else (b.x, at, b.x + b.width - 1, at)
+        for b in holders for upright, at in b.dividers
     ]
 
     def clear(a: tuple[int, int], b: tuple[int, int], length: int, past_title: bool) -> bool:
@@ -469,7 +479,7 @@ def _route_member_edge(
     for length, past_title in ((least, False), (least, True), (2, False), (2, True)):
         open_sides = open_sides or [side for side in sides if clear(side[0], side[1], length, past_title)]
     if not open_sides:
-        return None
+        return _route_member_edge_around(edge, layout, sb, [s[2:] for s in sides], into_member)
     border, box, side, grid_border, grid_box = min(
         open_sides, key=lambda s: abs(s[0][0] - s[1][0]) + abs(s[0][1] - s[1][1]),
     )
@@ -489,6 +499,53 @@ def _route_member_edge(
             (c, r) for c in range(min(c0, c1), max(c0, c1) + 1) for r in range(min(r0, r1), max(r0, r1) + 1)
         },
     )
+
+
+def _route_member_edge_around(
+    edge: Edge,
+    layout: GridLayout,
+    sb: SubgraphBounds,
+    sides: list[tuple[AttachDir, tuple[int, int], tuple[int, int]]],
+    into_member: bool,
+) -> RoutedEdge | None:
+    """A line between a subgraph's border and a member that every side of
+    the member has something in the way of: the shortest route round the
+    boxes from the member's side to the border's lane, ending on the border."""
+    best = None
+    for side, grid_border, grid_box in sides:
+        found = find_path(*grid_box, *grid_border, layout.is_free)
+        if found and (best is None or len(found) < len(best[0])):
+            best = (found, side)
+    if best is None:
+        return None
+    found, side = best
+    grid_path = simplify_path(found)
+    path = [layout.grid_to_draw_center(c, r) for c, r in grid_path]
+    # The line leaves the member's side square to it, for its end to move
+    # onto the drawn box.
+    if len(path) > 1 and (path[0][0] == path[1][0]) != (side in (AttachDir.TOP, AttachDir.BOTTOM)):
+        path.insert(0, path[0])
+    x, y = path[-1]
+    at = {
+        AttachDir.TOP: (x, sb.y), AttachDir.BOTTOM: (x, sb.y + sb.height - 1),
+        AttachDir.LEFT: (sb.x, y), AttachDir.RIGHT: (sb.x + sb.width - 1, y),
+    }[side]
+    if len(path) > 1 and (path[-2][0] == x) == (at[0] == x):
+        path[-1] = at
+    else:
+        path.append(at)
+    away = {AttachDir.TOP: AttachDir.BOTTOM, AttachDir.BOTTOM: AttachDir.TOP,
+            AttachDir.LEFT: AttachDir.RIGHT, AttachDir.RIGHT: AttachDir.LEFT}[side]
+    re = RoutedEdge(
+        edge=edge, grid_path=grid_path, draw_path=path, start_dir=side, end_dir=away,
+        label=edge.label, occupied_cells=set(found),
+    )
+    if into_member:
+        re.grid_path.reverse()
+        re.draw_path.reverse()
+        re.start_dir, re.end_dir = away, side
+    _attach_to_boxes([re], layout)
+    return re
 
 
 def _attach_to_boxes(routed: list[RoutedEdge], layout: GridLayout) -> None:
