@@ -372,7 +372,7 @@ def route_edges(graph: Graph, layout: GridLayout, find_crowded: bool = True) -> 
     _step_off_four_way_splits(routed, layout, vertical, bus_of)
     _fit_boxes_to_corridors(facing_homes, layout, sg_bounds, corridors, vertical)
     for i in member_edges:
-        re = _route_member_edge(graph.edges[i], layout, sg_bounds, direction)
+        re = _route_member_edge(graph.edges[i], layout, sg_bounds, sg_regions, direction)
         if re is not None:
             re.index = i
             routed.append(re)
@@ -407,32 +407,40 @@ def _route_member_edge(
     edge: Edge,
     layout: GridLayout,
     sg_bounds: dict[str, SubgraphBounds],
+    sg_regions: dict[str, tuple[int, int, int, int]],
     direction: Direction,
 ) -> RoutedEdge | None:
     """A short straight line between a subgraph's border and a node inside
     it, on the nearest side where it crosses no other box, border or title.
 
     It leaves the subgraph's border toward the node, or the node toward
-    the border, so the edge reads as going in or out of the subgraph.
+    the border, so the edge reads as going in or out of the subgraph. A
+    two-way line is a cell longer, for an arrowhead at each end. Its grid
+    path runs from the subgraph's border lane to the node's side.
     """
     into_member = edge.source_is_subgraph
     sb = sg_bounds.get(edge.source if into_member else edge.target)
     p = layout.placements.get(edge.target if into_member else edge.source)
-    if sb is None or p is None:
+    region = sg_regions.get(sb.subgraph.id) if sb else None
+    if sb is None or p is None or region is None:
         return None
     cx, cy = p.draw_x + p.draw_width // 2, p.draw_y + p.draw_height // 2
     right, bottom = sb.x + sb.width - 1, sb.y + sb.height - 1
-    # (border point, box point, side of the box), flow side first.
+    col, row = p.grid.col, p.grid.row
+    min_col, max_col, min_row, max_row = region
+    # (border point, box point, side of the box, grid border, grid side),
+    # flow side first.
     sides = [
-        ((cx, sb.y), (cx, p.draw_y), AttachDir.TOP),
-        ((sb.x, cy), (p.draw_x, cy), AttachDir.LEFT),
-        ((cx, bottom), (cx, p.draw_y + p.draw_height - 1), AttachDir.BOTTOM),
-        ((right, cy), (p.draw_x + p.draw_width - 1, cy), AttachDir.RIGHT),
+        ((cx, sb.y), (cx, p.draw_y), AttachDir.TOP, (col, min_row), (col, row - 1)),
+        ((sb.x, cy), (p.draw_x, cy), AttachDir.LEFT, (min_col, row), (col - 1, row)),
+        ((cx, bottom), (cx, p.draw_y + p.draw_height - 1), AttachDir.BOTTOM, (col, max_row), (col, row + 1)),
+        ((right, cy), (p.draw_x + p.draw_width - 1, cy), AttachDir.RIGHT, (max_col, row), (col + 1, row)),
     ]
     if not direction.is_vertical:
         sides[0], sides[1], sides[2], sides[3] = sides[1], sides[0], sides[3], sides[2]
     if not into_member:
         sides = sides[2:] + sides[:2]
+    least = 3 if edge.has_arrow_start and edge.has_arrow_end else 2
     title = (sb.title_row, sb.x + 1, sb.x + 2 + len(sb.subgraph.label))
     boxes = [
         (o.draw_x, o.draw_y, o.draw_x + o.draw_width - 1, o.draw_y + o.draw_height - 1)
@@ -442,33 +450,44 @@ def _route_member_edge(
         for b in layout.subgraph_bounds if b is not sb
     ]
 
-    def clear(a: tuple[int, int], b: tuple[int, int]) -> bool:
+    def clear(a: tuple[int, int], b: tuple[int, int], length: int, past_title: bool) -> bool:
         (x0, y0), (x1, y1) = a, b
         lo_x, hi_x, lo_y, hi_y = min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)
-        if hi_x - lo_x + hi_y - lo_y < 2:
+        if hi_x - lo_x + hi_y - lo_y < length:
             return False
-        if lo_y <= title[0] <= hi_y and title[1] <= lo_x and hi_x <= title[2]:
+        if not past_title and lo_y <= title[0] <= hi_y and title[1] <= lo_x and hi_x <= title[2]:
             return False
         return not any(
             lo_x <= bx1 and bx0 <= hi_x and lo_y <= by1 and by0 <= hi_y
             for bx0, by0, bx1, by1 in boxes
         )
 
-    open_sides = [side for side in sides if clear(side[0], side[1])]
+    # Where no other side is open, the line crosses the title's row and the
+    # title moves beside it; where none is long enough for two arrowheads,
+    # it is drawn with room for one.
+    open_sides: list = []
+    for length, past_title in ((least, False), (least, True), (2, False), (2, True)):
+        open_sides = open_sides or [side for side in sides if clear(side[0], side[1], length, past_title)]
     if not open_sides:
         return None
-    border, box, side = min(
+    border, box, side, grid_border, grid_box = min(
         open_sides, key=lambda s: abs(s[0][0] - s[1][0]) + abs(s[0][1] - s[1][1]),
     )
     away = {AttachDir.TOP: AttachDir.BOTTOM, AttachDir.BOTTOM: AttachDir.TOP,
             AttachDir.LEFT: AttachDir.RIGHT, AttachDir.RIGHT: AttachDir.LEFT}[side]
     path = [border, box] if into_member else [box, border]
+    grid_path = [grid_border, grid_box] if into_member else [grid_box, grid_border]
+    (c0, r0), (c1, r1) = grid_path
     return RoutedEdge(
         edge=edge,
+        grid_path=grid_path,
         draw_path=path,
         start_dir=away if into_member else side,
         end_dir=side if into_member else away,
         label=edge.label,
+        occupied_cells={
+            (c, r) for c in range(min(c0, c1), max(c0, c1) + 1) for r in range(min(r0, r1), max(r0, r1) + 1)
+        },
     )
 
 
