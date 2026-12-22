@@ -1,6 +1,8 @@
 """Tests for sequence diagram parsing and rendering."""
 from __future__ import annotations
 
+import pytest
+
 from termaid import render
 from termaid.parser.sequence import parse_sequence_diagram
 from termaid.model.sequence import ActivateEvent, Block, DestroyEvent, Message, Note
@@ -161,6 +163,22 @@ class TestSequenceParser:
             "sequenceDiagram\n  collections C as Items"
         )
         assert d.participants[0].kind == "collections"
+
+    @pytest.mark.parametrize("line, kind, label", [
+        ('participant M@{ "type": "database" } as Metadata', "database", "Metadata"),
+        ('participant M@{ "type": "queue" }', "queue", "M"),
+        ("participant M@{ type: 'entity' }", "entity", "M"),
+        ('participant M @{ "type": "control" } as Metadata', "control", "Metadata"),
+        ('actor M@{ "type": "boundary" } as Metadata', "boundary", "Metadata"),
+        ('create participant M@{ "type": "collections" } as Metadata', "collections", "Metadata"),
+        ('participant M@{ "type": "database", "alias": "Inline" }', "database", "Inline"),
+        ('participant M@{ "type": "database", "alias": "Inline" } as Metadata', "database", "Metadata"),
+        ('participant M@{ "alias": "Inline" }', "participant", "Inline"),
+    ])
+    def test_participant_config(self, line, kind, label):
+        d = parse_sequence_diagram(f"sequenceDiagram\n  {line}\n  M->>M: hi")
+        assert [(p.id, p.kind, p.label) for p in d.participants] == [("M", kind, label)]
+        assert d.warnings == []
 
     def test_note_rightof(self):
         d = parse_sequence_diagram(
