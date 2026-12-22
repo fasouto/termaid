@@ -169,7 +169,7 @@ sequenceDiagram
 
 **Message types:** solid arrow `->>`, dashed arrow `-->>`, solid line `->`, dashed line `-->`
 
-**Participants:** `participant`, `actor`, aliases
+**Participants:** `participant`, `actor`, aliases, and types such as `participant DB@{ "type": "database" }`
 
 ### Class diagrams
 

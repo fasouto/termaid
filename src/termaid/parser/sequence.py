@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 from ..utils import line_breaks
-from .flowchart import _decode_entities
+from .flowchart import _decode_entities, _parse_at_shape_props
 from ..model.sequence import (
     ActivateEvent,
     AutonumberEvent,
@@ -43,7 +43,10 @@ _MESSAGE_RE = re.compile(
 # Combined regex for all participant types (with optional "create" prefix)
 _PARTICIPANT_KIND_RE = re.compile(
     r"^\s*(create\s+)?(participant|actor|database|queue|boundary|control|entity|collections)"
-    r"\s+(\S+)(?:\s+as\s+(.+?))?\s*$", re.IGNORECASE)
+    r"\s+(\S+?)(?:\s*@\{([^}]*)\})?(?:\s+as\s+(.+?))?\s*$", re.IGNORECASE)
+
+# Values of "type" in a participant's config: participant DB@{ "type": "database" }
+_CONFIG_KINDS = {"boundary", "control", "entity", "database", "collections", "queue"}
 
 # Note regex: Note right of A: text, Note left of A: text, Note over A: text, Note over A,B: text
 _NOTE_RE = re.compile(
@@ -249,7 +252,13 @@ def parse_sequence_diagram(text: str) -> SequenceDiagram:
         # Participant kind declarations (participant, actor, database, etc.)
         m = _PARTICIPANT_KIND_RE.match(stripped)
         if m:
-            created, kind, pid, label = m.group(1), m.group(2).lower(), m.group(3), m.group(4)
+            created, kind, pid, config, label = m.group(1), m.group(2).lower(), m.group(3), m.group(4), m.group(5)
+            if config:
+                props = _parse_at_shape_props(config)
+                attrs = {k.strip("\"'"): v.strip("\"'") for k, v in props.items()}
+                if attrs.get("type") in _CONFIG_KINDS:
+                    kind = attrs["type"]
+                label = label or attrs.get("alias")
             label = _label_text(label) if label else pid
             found = False
             for p in diagram.participants:
