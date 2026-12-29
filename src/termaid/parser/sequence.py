@@ -40,14 +40,24 @@ _MESSAGE_RE = re.compile(
     rf"^\s*(\S+?)\s*({_ARROW_RE_PART})\s*(\S+?)\s*(?::\s*(.*?))?\s*$"
 )
 
-# Combined regex for all participant types (with optional "create" prefix)
+# A participant's name may hold spaces, up to an arrow, colon or comma: "API Gateway"
+_SPACED_NAME = r"[^\s:,;<>@]+?(?:\s+[^\s:,;<>@]+?)+?"
+
+# Message lines in which either name holds a space; the colon shows where the second one ends
+_SPACED_MESSAGE_RE = re.compile(
+    rf"^\s*(\S+?|{_SPACED_NAME})\s*({_ARROW_RE_PART})\s*(\S+?|{_SPACED_NAME})\s*:\s*(.*?)\s*$"
+)
+
+# Combined regex for all participant types (with optional "create" prefix).
+# As in Mermaid, only a name without spaces can have an alias.
 _PARTICIPANT_KIND_RE = re.compile(
     r"^\s*(create\s+)?(participant|actor|database|queue|boundary|control|entity|collections)"
-    r"\s+(\S+)(?:\s+as\s+(.+?))?\s*$", re.IGNORECASE)
+    rf"\s+(\S+|(?!.*\sas\s){_SPACED_NAME})(?:\s+as\s+(.+?))?\s*$", re.IGNORECASE)
 
 # Note regex: Note right of A: text, Note left of A: text, Note over A: text, Note over A,B: text
 _NOTE_RE = re.compile(
-    r"^\s*Note\s+(right\s+of|left\s+of|over)\s+(\S+?)(?:\s*,\s*(\S+?))?\s*:\s*(.*?)\s*$",
+    rf"^\s*Note\s+(right\s+of|left\s+of|over)\s+(\S+?|{_SPACED_NAME})"
+    rf"(?:\s*,\s*(\S+?|{_SPACED_NAME}))?\s*:\s*(.*?)\s*$",
     re.IGNORECASE)
 
 # Block start: loop, alt, opt, par, critical, break, rect (with optional label)
@@ -89,7 +99,7 @@ _BLOCK_END_RE = re.compile(r"^\s*end\s*$", re.IGNORECASE)
 
 # Activate/deactivate keywords
 _ACTIVATE_RE = re.compile(
-    r"^\s*(activate|deactivate)\s+(\S+)\s*$",
+    rf"^\s*(activate|deactivate)\s+(\S+|{_SPACED_NAME})\s*$",
     re.IGNORECASE,
 )
 
@@ -239,7 +249,7 @@ def parse_sequence_diagram(text: str) -> SequenceDiagram:
             continue
 
         # Destroy keyword
-        m = re.match(r'^\s*destroy\s+(\S+)\s*$', stripped, re.IGNORECASE)
+        m = re.match(rf'^\s*destroy\s+(\S+|{_SPACED_NAME})\s*$', stripped, re.IGNORECASE)
         if m:
             pid = m.group(1)
             _ensure_participant(diagram, pid)
@@ -267,7 +277,7 @@ def parse_sequence_diagram(text: str) -> SequenceDiagram:
             continue
 
         # message lines
-        m = _MESSAGE_RE.match(stripped)
+        m = _MESSAGE_RE.match(stripped) or _SPACED_MESSAGE_RE.match(stripped)
         if m:
             raw_source, arrow, raw_target, label = m.group(1), m.group(2), m.group(3), m.group(4)
 
@@ -281,7 +291,7 @@ def parse_sequence_diagram(text: str) -> SequenceDiagram:
             target_marker = ""
             if target[:1] in ("+", "-"):
                 target_marker = target[0]
-                target = target[1:]
+                target = target[1:].lstrip()
 
             _ensure_participant(diagram, source)
             _ensure_participant(diagram, target)
