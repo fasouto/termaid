@@ -1,6 +1,8 @@
 """Tests for sequence diagram parsing and rendering."""
 from __future__ import annotations
 
+import pytest
+
 from termaid import render
 from termaid.parser.sequence import parse_sequence_diagram
 from termaid.model.sequence import ActivateEvent, Block, DestroyEvent, Message, Note
@@ -532,6 +534,83 @@ class TestSequenceBlockParser:
         messages = [e for e in d.events if isinstance(e, Message)]
         assert all(m.source in ("Alice", "John") for m in messages)
         assert all(m.target in ("Alice", "John") for m in messages)
+
+
+class TestNamesWithSpaces:
+    """A name may hold spaces without an alias: ``Client->>API Gateway: hi``."""
+
+    def test_messages(self):
+        d = parse_sequence_diagram(
+            "sequenceDiagram\n"
+            "  participant API Gateway\n"
+            "  Client->>API Gateway: POST /login\n"
+            "  API Gateway->>+Auth Service: check: user\n"
+            "  Auth Service-->>-API Gateway: ok"
+        )
+        assert d.warnings == []
+        assert [p.id for p in d.participants] == ["API Gateway", "Client", "Auth Service"]
+        messages = [(e.source, e.target, e.label) for e in d.events if isinstance(e, Message)]
+        assert messages == [
+            ("Client", "API Gateway", "POST /login"),
+            ("API Gateway", "Auth Service", "check: user"),
+            ("Auth Service", "API Gateway", "ok"),
+        ]
+        activations = [(e.participant, e.active) for e in d.events if isinstance(e, ActivateEvent)]
+        assert activations == [("Auth Service", True), ("Auth Service", False)]
+
+    def test_declarations(self):
+        d = parse_sequence_diagram(
+            "sequenceDiagram\n"
+            "  actor Shop Owner\n"
+            "  participant API Gateway\n"
+            "  participant DB as Order Store\n"
+            "  queue Order Queue"
+        )
+        assert [(p.id, p.label, p.kind) for p in d.participants] == [
+            ("Shop Owner", "Shop Owner", "actor"),
+            ("API Gateway", "API Gateway", "participant"),
+            ("DB", "Order Store", "participant"),
+            ("Order Queue", "Order Queue", "queue"),
+        ]
+
+    def test_an_alias_needs_a_name_without_spaces(self):
+        d = parse_sequence_diagram('sequenceDiagram\n  participant "API Gateway" as GW\n  A->>GW: hi')
+        assert [p.id for p in d.participants] == ["A", "GW"]
+        assert d.warnings == ["Unrecognized line: 'participant \"API Gateway\" as GW'"]
+
+    def test_notes_and_activations(self):
+        d = parse_sequence_diagram(
+            "sequenceDiagram\n"
+            "  Note over API Gateway, Auth Service: shared: cache, keys\n"
+            "  Note right of API Gateway: one\n"
+            "  activate API Gateway\n"
+            "  destroy API Gateway"
+        )
+        assert d.warnings == []
+        notes = [(e.participants, e.text) for e in d.events if isinstance(e, Note)]
+        assert notes == [(["API Gateway", "Auth Service"], "shared: cache, keys"), (["API Gateway"], "one")]
+        assert [p.id for p in d.participants] == ["API Gateway", "Auth Service"]
+
+    def test_a_message_from_a_name_that_starts_with_a_kind(self):
+        d = parse_sequence_diagram("sequenceDiagram\n  Queue Worker->>API: take job")
+        assert [(p.id, p.kind) for p in d.participants] == [("Queue Worker", "participant"), ("API", "participant")]
+
+    def test_a_space_after_an_activation_marker(self):
+        d = parse_sequence_diagram("sequenceDiagram\n  A->>+ B: one\n  B-->>- A: two")
+        assert [p.id for p in d.participants] == ["A", "B"]
+        activations = [(e.participant, e.active) for e in d.events if isinstance(e, ActivateEvent)]
+        assert activations == [("B", True), ("B", False)]
+
+    @pytest.mark.parametrize("line", ["title Request -> Response", "title Request -> Response: flow"])
+    def test_a_title_with_an_arrow_is_still_a_title(self, line):
+        d = parse_sequence_diagram(f"sequenceDiagram\n  {line}")
+        assert d.title == line[len("title "):]
+        assert d.participants == []
+
+    def test_rendered(self):
+        output = render("sequenceDiagram\n  Client->>API Gateway: hello")
+        assert "API Gateway" in output
+        assert "hello" in output
 
 
 class TestSequenceDestroyAndRect:
